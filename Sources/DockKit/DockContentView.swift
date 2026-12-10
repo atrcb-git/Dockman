@@ -27,6 +27,22 @@ public final class DockContentView: NSView {
     private var magnifyScale: CGFloat = CGFloat(Appearance.defaultMagnificationScale)
     private var folderPopover: NSPopover?
     private var magnifyTracking: NSTrackingArea?
+    /// Stack centering along the bar; its constant shifts the row while magnified.
+    private var stackAlongConstraint: NSLayoutConstraint?
+    private var stackCrossConstraint: NSLayoutConstraint?
+    /// The background slab tracks the row's length (so it widens as icons spread).
+    private var slabLead: NSLayoutConstraint?
+    private var slabTrail: NSLayoutConstraint?
+    private var slabMin: NSLayoutConstraint?
+    /// Magnification easing: `level` chases `target` (0 = rest, 1 = full) per frame.
+    private var magnifyLevel: CGFloat = 0
+    private var magnifyTarget: CGFloat = 0
+    private var lastCursor: NSPoint?
+    private var displayLink: CADisplayLink?
+    private var lastTick: CFTimeInterval = 0
+    /// Apps clicked while not running, bouncing until they launch (or time out).
+    private var bouncing: [String: Date] = [:]
+    private static let bounceTimeout: TimeInterval = 10
     /// Bar-region pins for `contentHolder`, rebuilt when edge/headroom change.
     private var holderConstraints: [NSLayoutConstraint] = []
 
@@ -37,6 +53,7 @@ public final class DockContentView: NSView {
     private var appliedEdge: Appearance.Edge?
     private var appliedMagnify: Bool?
     private var appliedMagnifyScale: CGFloat?
+    private var appliedIconSize: CGFloat?
 
     public override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -56,10 +73,7 @@ public final class DockContentView: NSView {
         contentHolder.translatesAutoresizingMaskIntoConstraints = false
         addSubview(contentHolder)
         contentHolder.addSubview(stack)
-        NSLayoutConstraint.activate([
-            stack.centerXAnchor.constraint(equalTo: contentHolder.centerXAnchor),
-            stack.centerYAnchor.constraint(equalTo: contentHolder.centerYAnchor),
-        ])
+        pinStack()
         pinToBarRegion(contentHolder, headroom: 0)
         registerForDraggedTypes([.fileURL, Self.internalType])
     }
@@ -140,7 +154,7 @@ public final class DockContentView: NSView {
 
         wrapper.translatesAutoresizingMaskIntoConstraints = false
         addSubview(wrapper, positioned: .below, relativeTo: contentHolder)
-        pinToBarRegion(wrapper, headroom: headroom)
+        pinSlab(wrapper, headroom: headroom)
         pinToBarRegion(contentHolder, headroom: headroom)
         styleWrapper = wrapper
         appliedStyle = style
@@ -149,6 +163,60 @@ public final class DockContentView: NSView {
         appliedEdge = edge
         appliedMagnify = magnify
         appliedMagnifyScale = magnifyScale
+        appliedIconSize = iconSize
+    }
+
+    /// Center the row in `contentHolder`; the along-axis constraint is the one
+    /// magnification shifts.
+    private func pinStack() {
+        NSLayoutConstraint.deactivate([stackAlongConstraint, stackCrossConstraint].compactMap { $0 })
+        let x = stack.centerXAnchor.constraint(equalTo: contentHolder.centerXAnchor)
+        let y = stack.centerYAnchor.constraint(equalTo: contentHolder.centerYAnchor)
+        NSLayoutConstraint.activate([x, y])
+        stackAlongConstraint = vertical ? y : x
+        stackCrossConstraint = vertical ? x : y
+    }
+
+    /// Background slab: across the bar it fills the bar region (like the
+    /// content); along it, it hugs the row plus end padding, so it grows and
+    /// shrinks with the spreading icons instead of filling the whole window.
+    private func pinSlab(_ view: NSView, headroom: CGFloat) {
+        var c: [NSLayoutConstraint]
+        switch edge {
+        case .bottom: c = [view.bottomAnchor.constraint(equalTo: bottomAnchor),
+                           view.topAnchor.constraint(equalTo: topAnchor, constant: headroom)]
+        case .top:    c = [view.topAnchor.constraint(equalTo: topAnchor),
+                           view.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -headroom)]
+        case .left:   c = [view.leadingAnchor.constraint(equalTo: leadingAnchor),
+                           view.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -headroom)]
+        case .right:  c = [view.trailingAnchor.constraint(equalTo: trailingAnchor),
+                           view.leadingAnchor.constraint(equalTo: leadingAnchor, constant: headroom)]
+        }
+        let lead, trail, center, minLen: NSLayoutConstraint
+        if vertical {
+            lead = view.topAnchor.constraint(equalTo: stack.topAnchor, constant: -lengthPad)
+            trail = view.bottomAnchor.constraint(equalTo: stack.bottomAnchor, constant: lengthPad)
+            center = view.centerYAnchor.constraint(equalTo: stack.centerYAnchor)
+            minLen = view.heightAnchor.constraint(greaterThanOrEqualToConstant: iconSize + lengthPad * 2)
+        } else {
+            lead = view.leadingAnchor.constraint(equalTo: stack.leadingAnchor, constant: -lengthPad)
+            trail = view.trailingAnchor.constraint(equalTo: stack.trailingAnchor, constant: lengthPad)
+            center = view.centerXAnchor.constraint(equalTo: stack.centerXAnchor)
+            minLen = view.widthAnchor.constraint(greaterThanOrEqualToConstant: iconSize + lengthPad * 2)
+        }
+        // An empty row is shorter than the minimum; let the hug yield to it.
+        lead.priority = .defaultHigh
+        trail.priority = .defaultHigh
+        c += [lead, trail, center, minLen]
+        NSLayoutConstraint.activate(c)
+        slabLead = lead; slabTrail = trail; slabMin = minLen
+    }
+
+    /// Cross-axis room above the bar: enough for the peak magnified icon and
+    /// for the launch bounce, whichever is taller.
+    private var headroom: CGFloat {
+        max(Magnifier.headroom(iconSize: iconSize, enabled: magnify, maxScale: magnifyScale),
+            iconSize * DockItemCell.bounceHeightRatio)
     }
 
     private func makeVisualEffect(radius: CGFloat) -> NSVisualEffectView {
@@ -168,6 +236,7 @@ public final class DockContentView: NSView {
                           edge: Appearance.Edge = .bottom, magnify: Bool = false,
                           magnifyScale: CGFloat = CGFloat(Appearance.defaultMagnificationScale),
                           padding: CGFloat = CGFloat(Appearance.defaultPadding)) {
+        let orientationChanged = vertical != self.vertical
         self.items = items
         self.iconSize = iconSize
         self.vertical = vertical
@@ -177,11 +246,16 @@ public final class DockContentView: NSView {
         self.padding = padding
 
         let reduce = NSWorkspace.shared.accessibilityDisplayShouldReduceTransparency
-        let headroom = Magnifier.headroom(iconSize: iconSize, enabled: magnify, maxScale: magnifyScale)
+        if orientationChanged { pinStack() }
         if style != appliedStyle || tintHex != appliedTint || reduce != appliedReduceTransparency
-            || edge != appliedEdge || magnify != appliedMagnify || magnifyScale != appliedMagnifyScale {
+            || edge != appliedEdge || magnify != appliedMagnify || magnifyScale != appliedMagnifyScale
+            || iconSize != appliedIconSize || orientationChanged {
             applyStyle(style, tintHex: tintHex, headroom: headroom)
         }
+        slabLead?.constant = -lengthPad
+        slabTrail?.constant = lengthPad
+        slabMin?.constant = iconSize + lengthPad * 2
+        if !magnify { stopMagnifying() }
         updateTrackingAreas()   // install/tear down the cursor-move area as magnify toggles
 
         stack.orientation = vertical ? .vertical : .horizontal
@@ -197,7 +271,7 @@ public final class DockContentView: NSView {
         let separatorLen = DockGapCell.separatorLength
         // A cell is iconSize wide but iconSize+10 tall (the running-indicator dot), so
         // its length along the stack axis differs between orientations.
-        let cellLen = vertical ? iconSize + DockItemCell.dotZone : iconSize
+        let cellLen = iconSize
         var used: CGFloat = 0
         func wouldFit(_ length: CGFloat) -> Bool {
             used + (used > 0 ? Self.gap : 0) + length <= budget
@@ -231,6 +305,17 @@ public final class DockContentView: NSView {
                 }
             }
         }
+
+        // Launching apps keep bouncing across rebuilds until they show up as running.
+        let now = Date()
+        bouncing = bouncing.filter { path, started in
+            !runningPaths.contains(path) && now.timeIntervalSince(started) < Self.bounceTimeout
+        }
+        for case let cell as DockItemCell in stack.arrangedSubviews {
+            if let path = cell.item.appPath, bouncing[path] != nil { cell.startBouncing() }
+        }
+        // Rebuilt cells start at rest; re-apply the current magnification.
+        if magnify, magnifyLevel > 0 { applyMagnification() }
     }
 
     /// Margin at the bar's two ends (along its length). Slightly larger than the
@@ -249,8 +334,10 @@ public final class DockContentView: NSView {
             : NSSize(width: max(inner.width + lengthPad * 2, lengthMin),
                      height: max(inner.height + padding * 2, crossMin))
         // Reserve room on the cross axis so the peak magnified icon clears the bar.
-        let headroom = Magnifier.headroom(iconSize: iconSize, enabled: magnify, maxScale: magnifyScale)
         if vertical { size.width += headroom } else { size.height += headroom }
+        // Transparent room at both ends for icons spreading apart.
+        let reserve = Magnifier.spreadReserve(iconSize: iconSize, enabled: magnify, maxScale: magnifyScale) * 2
+        if vertical { size.height += reserve } else { size.width += reserve }
         return size
     }
 
@@ -272,22 +359,108 @@ public final class DockContentView: NSView {
 
     public override func mouseMoved(with event: NSEvent) {
         guard magnify else { return }
-        magnify(towardCursor: convert(event.locationInWindow, from: nil))
+        let p = convert(event.locationInWindow, from: nil)
+        if isInMagnifyZone(p) {
+            lastCursor = p
+            setMagnifyTarget(1)
+            applyMagnification()      // follow the cursor immediately; easing only scales the level
+        } else {
+            setMagnifyTarget(0)
+        }
     }
 
     public override func mouseExited(with event: NSEvent) {
         guard magnify else { return }
-        for case let cell as DockItemCell in stack.arrangedSubviews { cell.setMagnification(1) }
+        setMagnifyTarget(0)
     }
 
-    private func magnify(towardCursor p: NSPoint) {
-        let cursor = vertical ? p.y : p.x
-        let stride = iconSize + Self.gap
-        for case let cell as DockItemCell in stack.arrangedSubviews {
-            let f = cell.convert(cell.bounds, to: self)
-            let center = vertical ? f.midY : f.midX
-            cell.setMagnification(Magnifier.scale(distance: cursor - center, stride: stride,
-                                                  maxScale: magnifyScale))
+    /// The bar itself plus the space the magnified icons occupy above it.
+    /// The transparent spread reserve at the ends does not count.
+    private func isInMagnifyZone(_ p: NSPoint) -> Bool {
+        guard let slab = styleWrapper?.frame else { return false }
+        return vertical ? (p.y >= slab.minY && p.y <= slab.maxY)
+                        : (p.x >= slab.minX && p.x <= slab.maxX)
+    }
+
+    private func setMagnifyTarget(_ target: CGFloat) {
+        magnifyTarget = target
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            magnifyLevel = target         // Reduce Motion: no easing
+            applyMagnification()
+            return
+        }
+        guard magnifyLevel != target, displayLink == nil else { return }
+        let link = displayLink(target: self, selector: #selector(stepMagnification(_:)))
+        link.add(to: .main, forMode: .common)
+        displayLink = link
+        lastTick = CACurrentMediaTime()
+    }
+
+    /// One display frame of easing. Grows quickly on entry and settles a little
+    /// slower on exit, like the Dock.
+    @objc private func stepMagnification(_ link: CADisplayLink) {
+        let now = CACurrentMediaTime()
+        let dt = min(now - lastTick, 0.05)
+        lastTick = now
+        let tau: CGFloat = magnifyTarget > magnifyLevel ? 0.045 : 0.07
+        magnifyLevel += (magnifyTarget - magnifyLevel) * (1 - exp(-CGFloat(dt) / tau))
+        if abs(magnifyTarget - magnifyLevel) < 0.003 {
+            magnifyLevel = magnifyTarget
+            link.invalidate()
+            displayLink = nil
+        }
+        applyMagnification()
+    }
+
+    private func stopMagnifying() {
+        displayLink?.invalidate()
+        displayLink = nil
+        magnifyLevel = 0
+        magnifyTarget = 0
+        lastCursor = nil
+        stackAlongConstraint?.constant = 0
+    }
+
+    /// Size every icon from the cursor's position in the *rest* layout, then
+    /// shift the row so the point under the cursor stays fixed while the icons
+    /// on either side push outward.
+    private func applyMagnification() {
+        guard let cursor = lastCursor else { return }
+        let views = stack.arrangedSubviews
+        guard !views.isEmpty else { return }
+        let restLengths = views.map { v -> CGFloat in
+            if v is DockItemCell { return iconSize }
+            return vertical ? v.frame.height : v.frame.width     // separators never resize
+        }
+        let restTotal = restLengths.reduce(0, +) + Self.gap * CGFloat(views.count - 1)
+        // Rest-layout leading edge: the row is centered in contentHolder at rest.
+        // Vertical rows run top-down while AppKit's y runs up.
+        let holder = contentHolder.frame
+        let along = vertical ? (holder.midY + restTotal / 2) - cursor.y
+                             : cursor.x - (holder.midX - restTotal / 2)
+        let layout = Magnifier.layout(restLengths: restLengths,
+                                      magnifiable: views.map { $0 is DockItemCell },
+                                      spacing: Self.gap, iconSize: iconSize, cursor: along,
+                                      level: magnifyLevel, maxScale: magnifyScale)
+        for (view, scale) in zip(views, layout.scales) {
+            (view as? DockItemCell)?.setMagnification(scale)
+        }
+        // Symmetric growth moves the leading edge by −total/2; we want −extraBefore.
+        stackAlongConstraint?.constant = layout.totalExtra / 2 - layout.extraBefore
+    }
+
+    /// Start the launch bounce for an app that isn't running yet.
+    private func bounceIfLaunching(_ item: DockItem, cell: DockItemCell) {
+        guard case .app(let path, _) = item, !cell.isRunning else { return }
+        bouncing[path] = Date()
+        cell.startBouncing()
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.bounceTimeout) { [weak self] in
+            guard let self, let started = self.bouncing[path],
+                  Date().timeIntervalSince(started) >= Self.bounceTimeout - 0.1 else { return }
+            self.bouncing[path] = nil
+            for case let c as DockItemCell in self.stack.arrangedSubviews where c.item.appPath == path {
+                c.stopBouncing()
+            }
         }
     }
 
@@ -348,6 +521,7 @@ public final class DockContentView: NSView {
         case .action(let action):
             onRunAction?(action)
         default:
+            bounceIfLaunching(item, cell: cell)
             onActivateItem?(item)
         }
     }

@@ -109,9 +109,9 @@ public final class DockController {
             panel.hasShadow = model.appearance.style != .minimal
             let size = view.fittingSize()
             let revealedFrame = Self.frame(for: model.appearance, size: size, screenFrame: screen.frame)
-            // Auto-hide fades the window in place (alpha + mouse-transparency) rather
-            // than sliding it off-screen — robust across stacked-display layouts where
-            // "below the screen" is another display, not empty space.
+            // Auto-hide never moves the window (on stacked displays "below the screen"
+            // is another display). Instead the contents slide inside the window toward
+            // the edge, where the window bounds clip them — the Dock's slide, safely.
             panel.setFrame(revealedFrame, display: true)
             if model.behavior.autoHide {
                 let shown = revealed[uuid] ?? false
@@ -120,6 +120,8 @@ public final class DockController {
             } else {
                 revealed[uuid] = nil
                 hideWork[uuid]?.cancel(); hideWork[uuid] = nil
+                view.layer?.removeAnimation(forKey: "slide")
+                view.layer?.sublayerTransform = CATransform3DIdentity
                 panel.alphaValue = 1
                 panel.ignoresMouseEvents = false
             }
@@ -206,7 +208,7 @@ public final class DockController {
         hideWork[uuid]?.cancel(); hideWork[uuid] = nil
         guard revealed[uuid] != true, let panel = windows[uuid] else { return }
         revealed[uuid] = true
-        setVisible(panel, true)
+        setVisible(panel, true, uuid: uuid)
     }
 
     private func scheduleHide(uuid: String) {
@@ -216,18 +218,55 @@ public final class DockController {
             self.hideWork[uuid] = nil
             guard self.model.behavior.autoHide else { return }
             self.revealed[uuid] = false
-            self.setVisible(panel, false)
+            self.setVisible(panel, false, uuid: uuid)
         }
         hideWork[uuid] = work
         DispatchQueue.main.asyncAfter(deadline: .now() + hideDelay, execute: work)
     }
 
-    /// Fade a window in/out in place (no movement, so it never crosses to another display).
-    private func setVisible(_ panel: NSPanel, _ visible: Bool) {
+    /// Slide a Dock's contents in from / out to its screen edge. The window
+    /// itself stays put (so nothing crosses to another display); its bounds clip
+    /// the contents as they leave. Reduce Motion falls back to a fade.
+    private func setVisible(_ panel: NSPanel, _ visible: Bool, uuid: String) {
         panel.ignoresMouseEvents = !visible
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.18
-            panel.animator().alphaValue = visible ? 1 : 0
+        guard let layer = panel.contentView?.layer,
+              !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = 0.18
+                panel.animator().alphaValue = visible ? 1 : 0
+            }
+            return
+        }
+        let offset = Self.hiddenOffset(edge: model.appearance.edge, size: panel.frame.size)
+        let hidden = CATransform3DMakeTranslation(offset.dx, offset.dy, 0)
+        let to = visible ? CATransform3DIdentity : hidden
+        // Start from wherever an interrupted slide currently is.
+        let from = panel.alphaValue == 0 ? hidden
+            : (layer.presentation()?.sublayerTransform ?? layer.sublayerTransform)
+        if visible { panel.alphaValue = 1 }
+        CATransaction.begin()
+        CATransaction.setCompletionBlock { [weak self, weak panel] in
+            // Fully off-screen: drop alpha so the hidden window draws nothing at all.
+            if !visible, self?.revealed[uuid] != true { panel?.alphaValue = 0 }
+        }
+        let slide = CABasicAnimation(keyPath: "sublayerTransform")
+        slide.fromValue = NSValue(caTransform3D: from)
+        slide.toValue = NSValue(caTransform3D: to)
+        slide.duration = visible ? 0.25 : 0.3
+        slide.timingFunction = CAMediaTimingFunction(name: visible ? .easeOut : .easeIn)
+        layer.sublayerTransform = to
+        layer.add(slide, forKey: "slide")
+        CATransaction.commit()
+    }
+
+    /// How far the contents travel to be fully hidden: one window thickness
+    /// toward the screen edge (AppKit layer space, y up).
+    static func hiddenOffset(edge: Appearance.Edge, size: NSSize) -> CGVector {
+        switch edge {
+        case .bottom: return CGVector(dx: 0, dy: -size.height)
+        case .top:    return CGVector(dx: 0, dy: size.height)
+        case .left:   return CGVector(dx: -size.width, dy: 0)
+        case .right:  return CGVector(dx: size.width, dy: 0)
         }
     }
 
