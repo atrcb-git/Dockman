@@ -18,7 +18,12 @@ public final class DockItemCell: NSView {
     public let item: DockItem
     /// Index in the Dock's `items` array, or nil for dynamic zone entries.
     public let modelIndex: Int?
-    public var isRunning = false { didSet { dot.isHidden = !isRunning } }
+    public var isRunning = false {
+        didSet {
+            dot.isHidden = !isRunning
+            if isRunning { finishBouncing() }      // launched: land the current hop
+        }
+    }
 
     public var onActivate: (() -> Void)?
     public var onContextMenu: ((NSEvent) -> Void)?
@@ -26,14 +31,22 @@ public final class DockItemCell: NSView {
 
     /// When true the Dock drives the icon size via `setMagnification` on cursor
     /// movement, so the cell's own hover-grow stands down to avoid fighting it.
-    public var magnificationEnabled = false { didSet { if !magnificationEnabled { setMagnification(1) } } }
+    public var magnificationEnabled = false {
+        didSet {
+            guard magnificationEnabled != oldValue else { return }
+            iconView.layer?.removeAnimation(forKey: "hover")
+            iconView.layer?.transform = CATransform3DIdentity
+            if !magnificationEnabled { setMagnification(1) }
+        }
+    }
 
     private let iconView = NSImageView()
     private let dot = NSView()
     private var downPoint: NSPoint = .zero
     private var dragging = false
-    private let iconSize: CGFloat
-    private let edge: Appearance.Edge
+    public let iconSize: CGFloat
+    public let edge: Appearance.Edge
+    private var bounceStart: CFTimeInterval?
     private var tracking: NSTrackingArea?
     private var lengthConstraint: NSLayoutConstraint!
     private var scale: CGFloat = 1
@@ -125,16 +138,62 @@ public final class DockItemCell: NSView {
     public override func mouseEntered(with event: NSEvent) { if !magnificationEnabled { setHovered(true) } }
     public override func mouseExited(with event: NSEvent) { if !magnificationEnabled { setHovered(false) } }
 
+    /// Hover grow (magnification off) on the GPU: a spring on the icon layer's
+    /// transform, started from wherever the icon is now, so quick passes over
+    /// several icons never jump.
     private func setHovered(_ hovered: Bool) {
-        let size = hovered ? iconSize * 1.18 : iconSize
+        let target = hovered ? edgeAnchoredScale(1.15) : CATransform3DIdentity
         if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            layoutContents(iconLength: size, cellLength: iconSize)     // respect Reduce Motion
+            iconView.layer?.transform = target
         } else {
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.12
-                layoutContents(iconLength: size, cellLength: iconSize, animated: true)
-            }
+            spring(transformTo: target, duration: 0.28, bounce: 0.12)
         }
+    }
+
+    /// A scale about the icon's screen-edge side, so it grows away from the edge.
+    private func edgeAnchoredScale(_ s: CGFloat) -> CATransform3D {
+        guard let layer = iconView.layer else { return CATransform3DIdentity }
+        let b = layer.bounds
+        let pivot: CGPoint = switch edge {
+        case .bottom: CGPoint(x: b.midX, y: b.minY)
+        case .top:    CGPoint(x: b.midX, y: b.maxY)
+        case .left:   CGPoint(x: b.minX, y: b.midY)
+        case .right:  CGPoint(x: b.maxX, y: b.midY)
+        }
+        // Transforms apply about the anchor point; express the pivot relative to it.
+        let ax = pivot.x - layer.anchorPoint.x * b.width
+        let ay = pivot.y - layer.anchorPoint.y * b.height
+        var t = CATransform3DMakeTranslation(-ax, -ay, 0)
+        t = CATransform3DConcat(t, CATransform3DMakeScale(s, s, 1))
+        return CATransform3DConcat(t, CATransform3DMakeTranslation(ax, ay, 0))
+    }
+
+    private func spring(transformTo target: CATransform3D, duration: CFTimeInterval, bounce: CGFloat) {
+        guard let layer = iconView.layer else { return }
+        let from = layer.presentation()?.transform ?? layer.transform
+        let anim = CASpringAnimation(perceptualDuration: duration, bounce: bounce)
+        anim.keyPath = "transform"
+        anim.fromValue = NSValue(caTransform3D: from)
+        anim.toValue = NSValue(caTransform3D: target)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        layer.transform = target
+        layer.add(anim, forKey: "hover")
+        CATransaction.commit()
+    }
+
+    /// A newly added icon (e.g. an app that just launched) grows in from its edge.
+    public func animateIn() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion, let layer = iconView.layer else { return }
+        layoutSubtreeIfNeeded()
+        let grow = CASpringAnimation(perceptualDuration: 0.35, bounce: 0.15)
+        grow.keyPath = "transform"
+        grow.fromValue = NSValue(caTransform3D: edgeAnchoredScale(0.2))
+        grow.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+        let fade = CABasicAnimation(keyPath: "opacity")
+        fade.fromValue = 0; fade.toValue = 1; fade.duration = 0.18
+        layer.add(grow, forKey: "appear")
+        layer.add(fade, forKey: "appearFade")
     }
 
     // MARK: Magnification
@@ -178,10 +237,11 @@ public final class DockItemCell: NSView {
 
     // MARK: Launch bounce
 
-    /// Bounce away from the screen edge until stopped, like a launching app.
-    public func startBouncing() {
-        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
-              let layer = iconView.layer, layer.animation(forKey: "bounce") == nil else { return }
+    private static let bounceDuration: CFTimeInterval = 0.7
+
+    /// One launch hop: rise decelerating, fall accelerating (like gravity), then
+    /// a short rest on the bar before the next hop.
+    private func makeBounce() -> CAKeyframeAnimation {
         let h = iconSize * Self.bounceHeightRatio
         let (key, sign): (String, CGFloat) = switch edge {
         case .bottom: ("transform.translation.y", 1)
@@ -190,18 +250,41 @@ public final class DockItemCell: NSView {
         case .right:  ("transform.translation.x", -1)
         }
         let a = CAKeyframeAnimation(keyPath: key)
-        a.values = [0, sign * h, 0]
-        a.keyTimes = [0, 0.5, 1]
-        a.timingFunctions = [CAMediaTimingFunction(name: .easeOut), CAMediaTimingFunction(name: .easeIn)]
-        a.duration = 0.6
-        a.repeatCount = .infinity
+        a.values = [0, sign * h, 0, 0]
+        a.keyTimes = [0, 0.4, 0.82, 1]
+        a.timingFunctions = [CAMediaTimingFunction(controlPoints: 0.33, 0.66, 0.66, 1),   // quad ease-out
+                             CAMediaTimingFunction(controlPoints: 0.33, 0, 0.66, 0.33),   // quad ease-in
+                             CAMediaTimingFunction(name: .linear)]
+        a.duration = Self.bounceDuration
         a.isAdditive = true
-        layer.add(a, forKey: "bounce")
+        return a
     }
 
-    public func stopBouncing() {
-        iconView.layer?.removeAnimation(forKey: "bounce")
+    /// Bounce away from the screen edge until the app is running.
+    public func startBouncing() {
+        guard !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion,
+              let layer = iconView.layer, bounceStart == nil else { return }
+        let a = makeBounce()
+        let begin = layer.convertTime(CACurrentMediaTime(), from: nil)
+        a.beginTime = begin
+        a.repeatCount = .infinity
+        layer.add(a, forKey: "bounce")
+        bounceStart = begin
     }
+
+    /// Stop after the hop in progress lands, instead of snapping back mid-air.
+    public func finishBouncing() {
+        guard let layer = iconView.layer, let start = bounceStart,
+              layer.animation(forKey: "bounce") != nil else { bounceStart = nil; return }
+        let now = layer.convertTime(CACurrentMediaTime(), from: nil)
+        let a = makeBounce()
+        a.beginTime = start                        // same phase as the running hop
+        a.repeatCount = Float(ceil(max(now - start, 0.001) / Self.bounceDuration))
+        layer.add(a, forKey: "bounce")
+        bounceStart = nil
+    }
+
+    public func stopBouncing() { finishBouncing() }
 
     static func image(for item: DockItem, size: CGFloat) -> NSImage {
         let image: NSImage

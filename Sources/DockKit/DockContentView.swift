@@ -42,6 +42,12 @@ public final class DockContentView: NSView {
     private var lastTick: CFTimeInterval = 0
     /// Apps clicked while not running, bouncing until they launch (or time out).
     private var bouncing: [String: Date] = [:]
+    /// Views from the previous build, reused when their item is unchanged so an
+    /// app launching elsewhere doesn't reload every icon (and cut a bounce short).
+    private var cellPool: [DockItemCell] = []
+    private var gapPool: [DockGapCell] = []
+    private var zoneDivider: (view: NSView, vertical: Bool, iconSize: CGFloat)?
+    private var hasBuiltOnce = false
     private static let bounceTimeout: TimeInterval = 10
     /// Bar-region pins for `contentHolder`, rebuilt when edge/headroom change.
     private var holderConstraints: [NSLayoutConstraint] = []
@@ -260,7 +266,9 @@ public final class DockContentView: NSView {
 
         stack.orientation = vertical ? .vertical : .horizontal
         stack.alignment = vertical ? .centerX : .centerY
-        stack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        cellPool = stack.arrangedSubviews.compactMap { $0 as? DockItemCell }
+        gapPool = stack.arrangedSubviews.compactMap { $0 as? DockGapCell }
+        var next: [NSView] = []
 
         let runningPaths = Set(running.compactMap { $0.bundlePath })
         let pinnedPaths = Set(items.compactMap { $0.appPath })
@@ -281,18 +289,18 @@ public final class DockContentView: NSView {
         for (index, item) in items.enumerated() {
             switch item {
             case .app, .file, .folder, .action:
-                stack.addArrangedSubview(makeCell(item: item, modelIndex: index, running: runningPaths))
+                next.append(makeCell(item: item, modelIndex: index, running: runningPaths))
                 consume(cellLen)
             case .separator:
-                stack.addArrangedSubview(makeGapCell(item: item, modelIndex: index, length: separatorLen))
+                next.append(makeGapCell(item: item, modelIndex: index, length: separatorLen))
                 consume(separatorLen)
             case .spacer(let points):
-                stack.addArrangedSubview(makeGapCell(item: item, modelIndex: index, length: CGFloat(points)))
+                next.append(makeGapCell(item: item, modelIndex: index, length: CGFloat(points)))
                 consume(CGFloat(points))
             case .runningAppsZone:
                 let zoneApps = RunningZone.apps(running: running, pinnedAppPaths: pinnedPaths)
                 if (!pinnedPaths.isEmpty || !zoneApps.isEmpty), wouldFit(separatorLen) {
-                    stack.addArrangedSubview(makeZoneDivider()); consume(separatorLen)
+                    next.append(makeZoneDivider()); consume(separatorLen)
                 }
                 for app in zoneApps {
                     guard let path = app.bundlePath else { continue }
@@ -300,11 +308,27 @@ public final class DockContentView: NSView {
                     let synthetic = DockItem.app(bundlePath: path, label: app.name)
                     let cell = makeCell(item: synthetic, modelIndex: nil, running: runningPaths)
                     cell.isRunning = true
-                    stack.addArrangedSubview(cell)
+                    next.append(cell)
                     consume(cellLen)
                 }
             }
         }
+
+        // Only touch the stack when the row actually changed; otherwise the
+        // existing views (and any running animations) stay exactly as they are.
+        let current = stack.arrangedSubviews
+        if current.count != next.count || zip(current, next).contains(where: { $0 !== $1 }) {
+            let fresh = Set(next.map(ObjectIdentifier.init)).subtracting(current.map(ObjectIdentifier.init))
+            current.forEach { $0.removeFromSuperview() }
+            next.forEach { stack.addArrangedSubview($0) }
+            if hasBuiltOnce {     // newcomers (e.g. a just-launched app) grow in
+                for case let cell as DockItemCell in next where fresh.contains(ObjectIdentifier(cell)) {
+                    cell.animateIn()
+                }
+            }
+        }
+        cellPool = []; gapPool = []
+        hasBuiltOnce = true
 
         // Launching apps keep bouncing across rebuilds until they show up as running.
         let now = Date()
@@ -467,6 +491,13 @@ public final class DockContentView: NSView {
     // MARK: Cell construction
 
     private func makeCell(item: DockItem, modelIndex: Int?, running: Set<String>) -> DockItemCell {
+        if let i = cellPool.firstIndex(where: { $0.item == item && $0.modelIndex == modelIndex
+                                                && $0.iconSize == iconSize && $0.edge == edge }) {
+            let cell = cellPool.remove(at: i)
+            cell.magnificationEnabled = magnify
+            if let path = item.path { cell.isRunning = running.contains(path) }
+            return cell
+        }
         let cell = DockItemCell(item: item, modelIndex: modelIndex, iconSize: iconSize, edge: edge)
         cell.magnificationEnabled = magnify
         if let path = item.path { cell.isRunning = running.contains(path) }
@@ -486,8 +517,13 @@ public final class DockContentView: NSView {
 
     /// A user-managed separator or spacer: draggable to reorder, right-click to remove.
     private func makeGapCell(item: DockItem, modelIndex: Int, length: CGFloat) -> DockGapCell {
+        let cross = iconSize * 0.7
+        if let i = gapPool.firstIndex(where: { $0.item == item && $0.modelIndex == modelIndex
+                                               && $0.vertical == vertical && $0.cross == cross }) {
+            return gapPool.remove(at: i)
+        }
         let cell = DockGapCell(item: item, modelIndex: modelIndex,
-                               length: max(length, 1), cross: iconSize * 0.7, vertical: vertical)
+                               length: max(length, 1), cross: cross, vertical: vertical)
         cell.onContextMenu = { [weak self, weak cell] event in
             guard let self, let cell else { return }
             self.showGapContextMenu(for: cell, event: event)
@@ -500,6 +536,7 @@ public final class DockContentView: NSView {
 
     /// The synthetic hairline before the running-apps zone. Not a model item, so inert.
     private func makeZoneDivider() -> NSView {
+        if let z = zoneDivider, z.vertical == vertical, z.iconSize == iconSize { return z.view }
         let box = NSBox()
         box.boxType = .separator
         box.translatesAutoresizingMaskIntoConstraints = false
@@ -509,6 +546,7 @@ public final class DockContentView: NSView {
         } else {
             box.heightAnchor.constraint(equalToConstant: iconSize * 0.7).isActive = true
         }
+        zoneDivider = (box, vertical, iconSize)
         return box
     }
 

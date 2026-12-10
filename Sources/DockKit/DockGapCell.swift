@@ -12,6 +12,8 @@ public final class DockGapCell: NSView {
 
     public let item: DockItem
     public let modelIndex: Int
+    public let vertical: Bool
+    public let cross: CGFloat
 
     public var onContextMenu: ((NSEvent) -> Void)?
     public var onBeginDrag: ((DockGapCell, NSEvent) -> Void)?
@@ -25,6 +27,8 @@ public final class DockGapCell: NSView {
     public init(item: DockItem, modelIndex: Int, length: CGFloat, cross: CGFloat, vertical: Bool) {
         self.item = item
         self.modelIndex = modelIndex
+        self.vertical = vertical
+        self.cross = cross
         let w = vertical ? cross : length
         let h = vertical ? length : cross
         super.init(frame: NSRect(x: 0, y: 0, width: w, height: h))
