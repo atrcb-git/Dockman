@@ -30,14 +30,9 @@ public final class DockItemCell: NSView {
     public var onBeginDrag: ((DockItemCell, NSEvent) -> Void)?
 
     /// When true the Dock drives the icon size via `setMagnification` on cursor
-    /// movement, so the cell's own hover-grow stands down to avoid fighting it.
+    /// movement. Off, icons stay still on hover, as in the macOS Dock.
     public var magnificationEnabled = false {
-        didSet {
-            guard magnificationEnabled != oldValue else { return }
-            iconView.layer?.removeAnimation(forKey: "hover")
-            iconView.layer?.transform = CATransform3DIdentity
-            if !magnificationEnabled { setMagnification(1) }
-        }
+        didSet { if !magnificationEnabled { setMagnification(1) } }
     }
 
     private let iconView = NSImageView()
@@ -47,7 +42,6 @@ public final class DockItemCell: NSView {
     public let iconSize: CGFloat
     public let edge: Appearance.Edge
     private var bounceStart: CFTimeInterval?
-    private var tracking: NSTrackingArea?
     private var lengthConstraint: NSLayoutConstraint!
     private var scale: CGFloat = 1
 
@@ -123,33 +117,6 @@ public final class DockItemCell: NSView {
             : []
     }
 
-    // MARK: Hover feedback (magnification off)
-
-    public override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let tracking { removeTrackingArea(tracking) }
-        let area = NSTrackingArea(rect: bounds,
-                                  options: [.activeAlways, .mouseEnteredAndExited, .inVisibleRect],
-                                  owner: self, userInfo: nil)
-        addTrackingArea(area)
-        tracking = area
-    }
-
-    public override func mouseEntered(with event: NSEvent) { if !magnificationEnabled { setHovered(true) } }
-    public override func mouseExited(with event: NSEvent) { if !magnificationEnabled { setHovered(false) } }
-
-    /// Hover grow (magnification off) on the GPU: a spring on the icon layer's
-    /// transform, started from wherever the icon is now, so quick passes over
-    /// several icons never jump.
-    private func setHovered(_ hovered: Bool) {
-        let target = hovered ? edgeAnchoredScale(1.15) : CATransform3DIdentity
-        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
-            iconView.layer?.transform = target
-        } else {
-            spring(transformTo: target, duration: 0.28, bounce: 0.12)
-        }
-    }
-
     /// A scale about the icon's screen-edge side, so it grows away from the edge.
     private func edgeAnchoredScale(_ s: CGFloat) -> CATransform3D {
         guard let layer = iconView.layer else { return CATransform3DIdentity }
@@ -166,20 +133,6 @@ public final class DockItemCell: NSView {
         var t = CATransform3DMakeTranslation(-ax, -ay, 0)
         t = CATransform3DConcat(t, CATransform3DMakeScale(s, s, 1))
         return CATransform3DConcat(t, CATransform3DMakeTranslation(ax, ay, 0))
-    }
-
-    private func spring(transformTo target: CATransform3D, duration: CFTimeInterval, bounce: CGFloat) {
-        guard let layer = iconView.layer else { return }
-        let from = layer.presentation()?.transform ?? layer.transform
-        let anim = CASpringAnimation(perceptualDuration: duration, bounce: bounce)
-        anim.keyPath = "transform"
-        anim.fromValue = NSValue(caTransform3D: from)
-        anim.toValue = NSValue(caTransform3D: target)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        layer.transform = target
-        layer.add(anim, forKey: "hover")
-        CATransaction.commit()
     }
 
     /// A newly added icon (e.g. an app that just launched) grows in from its edge.
@@ -212,7 +165,7 @@ public final class DockItemCell: NSView {
 
     /// Place the icon and dot. `iconLength` is the icon's side; `cellLength`
     /// the cell's length along the bar (the icon is centered along it).
-    private func layoutContents(iconLength size: CGFloat, cellLength: CGFloat, animated: Bool = false) {
+    private func layoutContents(iconLength size: CGFloat, cellLength: CGFloat) {
         let along = (cellLength - size) / 2
         let dz = Self.dotZone
         let icon: NSRect
@@ -231,7 +184,7 @@ public final class DockItemCell: NSView {
             icon = NSRect(x: cross - dz - size, y: along, width: size, height: size)
             dotFrame = NSRect(x: cross - 6, y: cellLength / 2 - 2.5, width: 5, height: 5)
         }
-        if animated { iconView.animator().frame = icon } else { iconView.frame = icon }
+        iconView.frame = icon
         dot.frame = dotFrame
     }
 
