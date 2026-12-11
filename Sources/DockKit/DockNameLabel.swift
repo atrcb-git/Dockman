@@ -64,9 +64,9 @@ final class DockNameLabel {
 /// (down for a bottom Dock, left for a left Dock, …).
 private final class BubbleView: NSView {
     static let tailLength: CGFloat = 6
-    static let tailWidth: CGFloat = 12
+    static let tailWidth: CGFloat = 16
     private static let font = NSFont.systemFont(ofSize: 13)
-    private static let fill = NSColor(white: 0.35, alpha: 0.96)
+    private static let fill = NSColor(white: 0.35, alpha: 1)     // solid, like the Dock's
     private static let textColor = NSColor(white: 0.95, alpha: 1)
 
     private var text = ""
@@ -109,33 +109,33 @@ private final class BubbleView: NSView {
         let b = body
         let path = NSBezierPath(roundedRect: b, xRadius: b.height * 0.4, yRadius: b.height * 0.4)
         let half = Self.tailWidth / 2
-        let tail = NSBezierPath()
+        let t = Self.tailLength
         // Keep the tail clear of the rounded corners.
-        let along = edge.isVertical
-            ? min(max(tailCenter, half + 4), bounds.height - half - 4)
-            : min(max(tailCenter, half + 4), bounds.width - half - 4)
-        switch edge {
-        case .bottom:
-            tail.move(to: NSPoint(x: along - half, y: b.minY + 1))
-            tail.line(to: NSPoint(x: along, y: 0))
-            tail.line(to: NSPoint(x: along + half, y: b.minY + 1))
-        case .top:
-            tail.move(to: NSPoint(x: along - half, y: b.maxY - 1))
-            tail.line(to: NSPoint(x: along, y: bounds.height))
-            tail.line(to: NSPoint(x: along + half, y: b.maxY - 1))
-        case .left:
-            tail.move(to: NSPoint(x: b.minX + 1, y: along - half))
-            tail.line(to: NSPoint(x: 0, y: along))
-            tail.line(to: NSPoint(x: b.minX + 1, y: along + half))
-        case .right:
-            tail.move(to: NSPoint(x: b.maxX - 1, y: along - half))
-            tail.line(to: NSPoint(x: bounds.width, y: along))
-            tail.line(to: NSPoint(x: b.maxX - 1, y: along + half))
+        let span = edge.isVertical ? bounds.height : bounds.width
+        let along = min(max(tailCenter, half + b.height * 0.4), span - half - b.height * 0.4)
+        // Tail drawn in a local frame (x across the tail, y from the tip toward
+        // the body), then mapped onto the edge it points at.
+        let map: (CGFloat, CGFloat) -> NSPoint = { [edge, bounds] x, y in
+            switch edge {
+            case .bottom: return NSPoint(x: along + x, y: y)
+            case .top:    return NSPoint(x: along + x, y: bounds.height - y)
+            case .left:   return NSPoint(x: y, y: along + x)
+            case .right:  return NSPoint(x: bounds.width - y, y: along + x)
+            }
         }
+        let tail = NSBezierPath()
+        // Flares out of the body with concave curves and ends in a softly
+        // rounded tip; the base sinks 2pt into the body so the fills overlap.
+        tail.move(to: map(-half, t + 2))
+        tail.line(to: map(-half, t))
+        tail.curve(to: map(-1.6, 1.2), controlPoint1: map(-half * 0.45, t), controlPoint2: map(-3, 2.6))
+        tail.curve(to: map(1.6, 1.2), controlPoint1: map(-0.6, -0.1), controlPoint2: map(0.6, -0.1))
+        tail.curve(to: map(half, t), controlPoint1: map(3, 2.6), controlPoint2: map(half * 0.45, t))
+        tail.line(to: map(half, t + 2))
         tail.close()
-        path.append(tail)
         Self.fill.setFill()
         path.fill()
+        tail.fill()       // separate opaque fills: no winding seam where they meet
 
         let size = textSize
         let origin = NSPoint(x: b.midX - size.width / 2, y: b.midY - size.height / 2)
