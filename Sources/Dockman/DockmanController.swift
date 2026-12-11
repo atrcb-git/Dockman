@@ -150,9 +150,16 @@ final class DockmanController: ObservableObject {
     // MARK: - Status-item actions
 
     /// A SpaceRef for the Space currently shown on the primary display.
+    /// The monitor under the pointer: "this desktop" means the one you're working on.
+    private var hereDisplayUUID: String? {
+        let mouse = NSEvent.mouseLocation
+        return NSScreen.screens.first { NSMouseInRect(mouse, $0.frame, false) }.flatMap(DockController.uuid(for:))
+    }
+
     func currentSpaceRef() -> SpaceRef? {
         let topology = monitor.topology
-        guard let display = topology.displays.first, let current = display.currentSpace else { return nil }
+        let here = topology.spansDisplays ? nil : topology.displays.first { $0.displayIdentifier == hereDisplayUUID }
+        guard let display = here ?? topology.displays.first, let current = display.currentSpace else { return nil }
         let ordinal = display.spaces.firstIndex(where: { $0.id == current.id })
         return SpaceRef(spaceUUID: current.uuid,
                         spaceID: current.id,
@@ -200,7 +207,8 @@ final class DockmanController: ObservableObject {
 
     func pinDockHere(_ id: UUID) {
         guard let ref = currentSpaceRef() else { return }
-        mutate(id) { $0.binding = Binding(mode: .spaces, spaces: [ref]) }
+        // Only on this monitor; with no monitor set a dock shows on every one.
+        mutate(id) { $0.binding = Binding(mode: .spaces, spaces: [ref], displayUUIDs: hereDisplayUUID.map { [$0] } ?? []) }
     }
 
     func setSummonWindows(_ id: UUID, _ on: Bool) {
@@ -211,7 +219,7 @@ final class DockmanController: ObservableObject {
     func newDockHere() {
         var dock = makeDefaultDock(name: "Dock \(config.docks.count + 1)")
         if let ref = currentSpaceRef() {
-            dock.binding = Binding(mode: .spaces, spaces: [ref])
+            dock.binding = Binding(mode: .spaces, spaces: [ref], displayUUIDs: hereDisplayUUID.map { [$0] } ?? [])
         }
         config.docks.append(dock)
         persistAndReconcile()
