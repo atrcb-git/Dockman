@@ -66,8 +66,18 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-echo "▶ Ad-hoc signing (local run only)…"
-codesign --force --sign - --timestamp=none "$APP"
+# A real certificate keeps the app's identity the same across builds, so macOS
+# keeps its Accessibility permission. Ad-hoc signing changes it every build.
+# Override with DOCKMAN_SIGN_IDENTITY="<name or SHA-1>".
+IDENTITY="${DOCKMAN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
+  | awk -F'"' '/Apple Development|Developer ID Application/ { print $2; exit }')}"
+if [ -n "$IDENTITY" ]; then
+  echo "▶ Signing as $IDENTITY…"
+  codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
+else
+  echo "▶ Ad-hoc signing (no certificate found; Accessibility must be re-granted after each build)…"
+  codesign --force --sign - --timestamp=none "$APP"
+fi
 codesign --verify --verbose=2 "$APP" || true
 
 echo "✅ Built $APP"
