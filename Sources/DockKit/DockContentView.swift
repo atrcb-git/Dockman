@@ -12,7 +12,8 @@ public final class DockContentView: NSView {
     /// items changed via add/remove/reorder — persist upstream.
     public var onItemsChanged: (([DockItem]) -> Void)?
 
-    static let gap: CGFloat = 8
+    /// Space between icons: 2pt, so 45pt icons sit 47pt apart as in the macOS Dock.
+    static let gap: CGFloat = 2
     static let internalType = NSPasteboard.PasteboardType("xyz.waqas.dockman.itemindex")
 
     private let contentHolder = NSView()
@@ -238,9 +239,9 @@ public final class DockContentView: NSView {
                  iconSize * DockItemCell.bounceHeightRatio))
     }
 
-    /// Bar corner radius: ~30% of the bar's thickness, matched side by side
-    /// against the macOS Dock (45pt icons in a 57pt bar → ~17pt corners).
-    private var slabRadius: CGFloat { ((iconSize + padding * 2) * 0.3).rounded() }
+    /// Bar corner radius: 28% of the bar's thickness, measured against the
+    /// macOS Dock (45pt icons → 16pt continuous corners).
+    private var slabRadius: CGFloat { ((iconSize + padding * 2) * 0.28).rounded() }
 
     /// Re-apply the radius when only icon size or margin changed.
     private func updateSlabRadius() {
@@ -372,14 +373,13 @@ public final class DockContentView: NSView {
         if hoverPoint != nil { layoutSubtreeIfNeeded(); updateNameLabel() }
     }
 
-    /// Margin at the bar's two ends (along its length). Slightly larger than the
-    /// cross-axis margin so the first/last icons don't look cramped against the
-    /// rounded corners.
-    private var lengthPad: CGFloat { padding + 2 }
+    /// Margin at the bar's two ends (along its length): 2pt less than the
+    /// cross-axis margin, as measured on the macOS Dock (4pt at a 6pt margin).
+    private var lengthPad: CGFloat { max(padding - 2, 0) }
 
-    /// The running dot's center sits 3.5pt in from the bar's screen-side edge,
-    /// as in the macOS Dock (but never closer than 2.5pt to the icon).
-    private var dotGap: CGFloat { max(padding - 3.5, 2.5) }
+    /// The running dot's center sits 1pt past the icon's screen-side edge, as
+    /// in the macOS Dock (the icon's own transparent margin keeps it clear).
+    private var dotGap: CGFloat { 1 }
 
     public func fittingSize() -> NSSize {
         stack.layoutSubtreeIfNeeded()

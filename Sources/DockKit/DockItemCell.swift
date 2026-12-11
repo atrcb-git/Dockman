@@ -73,13 +73,13 @@ public final class DockItemCell: NSView {
         }
         lengthConstraint.isActive = true
 
-        iconView.image = Self.sharpImage(for: item, iconSize: iconSize)
+        iconView.source = Self.image(for: item, size: iconSize)
         iconView.wantsLayer = true
         iconView.layerUsesCoreImageFilters = true      // for the pressed-state darkening
         addSubview(iconView)
 
         dot.wantsLayer = true
-        dot.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.7).cgColor
+        dot.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.75).cgColor
         dot.layer?.cornerRadius = Self.dotSize / 2
         dot.isHidden = true
         addSubview(dot)
@@ -178,21 +178,23 @@ public final class DockItemCell: NSView {
         let along = (cellLength - size) / 2
         let r = Self.dotSize / 2
         let d = dotGap + r                       // dot origin past the icon's edge side
+        // Whole points, like the Dock: a dot on a half pixel turns into a blurry 5×5 smudge.
+        let dotAlong = (cellLength / 2 - r).rounded(.down)
         let icon: NSRect
         let dotFrame: NSRect
         switch edge {
         case .bottom:   // edge below: dot under the icon, icon grows up
             icon = NSRect(x: along, y: 0, width: size, height: size)
-            dotFrame = NSRect(x: cellLength / 2 - r, y: -d, width: 2 * r, height: 2 * r)
+            dotFrame = NSRect(x: dotAlong, y: -d, width: 2 * r, height: 2 * r)
         case .top:      // edge above: dot over the icon, icon grows down
             icon = NSRect(x: along, y: cross - size, width: size, height: size)
-            dotFrame = NSRect(x: cellLength / 2 - r, y: cross + dotGap - r, width: 2 * r, height: 2 * r)
+            dotFrame = NSRect(x: dotAlong, y: cross + dotGap - r, width: 2 * r, height: 2 * r)
         case .left:     // edge left: dot left of the icon, icon grows right
             icon = NSRect(x: 0, y: along, width: size, height: size)
-            dotFrame = NSRect(x: -d, y: cellLength / 2 - r, width: 2 * r, height: 2 * r)
+            dotFrame = NSRect(x: -d, y: dotAlong, width: 2 * r, height: 2 * r)
         case .right:    // edge right: dot right of the icon, icon grows left
             icon = NSRect(x: cross - size, y: along, width: size, height: size)
-            dotFrame = NSRect(x: cross + dotGap - r, y: cellLength / 2 - r, width: 2 * r, height: 2 * r)
+            dotFrame = NSRect(x: cross + dotGap - r, y: dotAlong, width: 2 * r, height: 2 * r)
         }
         iconView.frame = icon
         dot.frame = dotFrame
@@ -249,27 +251,6 @@ public final class DockItemCell: NSView {
 
     public func stopBouncing() { finishBouncing() }
 
-    /// The icon rasterized once at the pixel size its largest magnified,
-    /// Retina appearance needs, so the GPU only ever scales it *down*
-    /// (smoothly, via mipmaps) instead of stretching a small bitmap.
-    static func sharpImage(for item: DockItem, iconSize: CGFloat) -> CGImage? {
-        let image = image(for: item, size: iconSize)
-        let side = min(1024, ceil(iconSize * 2.5 * 2))      // up to 2.5× zoom at 2× backing
-        var rect = NSRect(x: 0, y: 0, width: side, height: side)
-        let ctx = NSGraphicsContext(cgContext: CGContext(data: nil, width: Int(side), height: Int(side),
-                                                         bitsPerComponent: 8, bytesPerRow: 0,
-                                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
-                                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!,
-                                    flipped: false)
-        NSGraphicsContext.saveGraphicsState()
-        NSGraphicsContext.current = ctx
-        ctx.imageInterpolation = .high
-        // Drawing (not cgImage(forProposedRect:)) picks the best representation for this size.
-        image.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
-        NSGraphicsContext.restoreGraphicsState()
-        return ctx.cgContext.makeImage() ?? image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
-    }
-
     static func image(for item: DockItem, size: CGFloat) -> NSImage {
         let image: NSImage
         switch item {
@@ -289,18 +270,57 @@ public final class DockItemCell: NSView {
     }
 }
 
-/// Shows a pre-rendered icon bitmap as layer contents, scaled by Core
-/// Animation with trilinear filtering so it stays crisp while magnifying.
+/// Shows an icon as layer contents rasterized at exactly the pixel size it
+/// is on screen, as the Dock does. A single large bitmap shrunk by the GPU
+/// looks soft at 1x: trilinear mipmaps blend in the next smaller level.
 final class IconLayerView: NSView {
-    var image: CGImage? { didSet { needsDisplay = true } }
+    var source: NSImage? { didSet { cache = [:]; needsDisplay = true } }
+    private var cache: [Int: CGImage] = [:]
+    private(set) var image: CGImage?
+
     override var wantsUpdateLayer: Bool { true }
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsDisplay = true
+    }
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        cache = [:]; needsDisplay = true
+    }
+
     override func updateLayer() {
         guard let layer else { return }
+        let scale = window?.backingScaleFactor ?? 2
+        let exact = Int(ceil(max(bounds.width, bounds.height) * scale))
+        // While magnifying, round up to 8px steps (at most ~15% larger,
+        // shrunk linearly) so a pass over the bar renders a handful of bitmaps.
+        let rest = Int(ceil((source?.size.width ?? 0) * scale))
+        let px = exact == rest ? exact : (exact + 7) / 8 * 8
+        image = bitmap(px)
         layer.contents = image
         layer.contentsGravity = .resizeAspect
-        layer.minificationFilter = .trilinear
+        layer.minificationFilter = .linear
         layer.magnificationFilter = .linear
     }
+
+    private func bitmap(_ px: Int) -> CGImage? {
+        guard px > 0, let source else { return nil }
+        if let hit = cache[px] { return hit }
+        guard let cg = CGContext(data: nil, width: px, height: px, bitsPerComponent: 8, bytesPerRow: 0,
+                                 space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                 bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let ctx = NSGraphicsContext(cgContext: cg, flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        ctx.imageInterpolation = .high
+        // Drawing picks the icon representation best suited to this pixel size.
+        source.draw(in: NSRect(x: 0, y: 0, width: px, height: px), from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        let img = cg.makeImage()
+        cache[px] = img
+        return img
+    }
+
     /// Used by bitmap snapshots (the drag image), which don't read layer contents.
     override func draw(_ dirtyRect: NSRect) {
         guard let image, let ctx = NSGraphicsContext.current?.cgContext else { return }
