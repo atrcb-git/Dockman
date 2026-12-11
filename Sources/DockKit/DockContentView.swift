@@ -653,7 +653,10 @@ public final class DockContentView: NSView {
         let item = cell.item
         let app: NSRunningApplication? = if case .app(let path, _) = item { AppControl.running(path) } else { nil }
 
-        if let app {
+        if app != nil, case .app(let path, _) = item, let entries = MacDock.appMenu(forAppAt: path), !entries.isEmpty {
+            addDockEntries(entries, to: menu, appPath: path)
+            menu.addItem(.separator())
+        } else if let app {
             let windows = AppControl.windows(of: app)
             for w in windows {
                 menu.add(w.title, state: w.isMain ? .on : .off) { AppControl.raise(w.element, of: app) }
@@ -716,6 +719,29 @@ public final class DockContentView: NSView {
             menu.add("Open") { [weak self] in self?.activate(item: item, from: cell) }
         }
         NSMenu.popUpContextMenu(menu, with: event, for: cell)
+    }
+
+    /// Copy the app's entries from the macOS Dock's menu; choosing one presses it there.
+    private func addDockEntries(_ entries: [DockMenuEntry], to menu: NSMenu, appPath: String) {
+        for entry in entries {
+            if entry.isSeparator { menu.addItem(.separator()); continue }
+            let item: NSMenuItem
+            if entry.children.isEmpty {
+                item = menu.add(entry.title, state: entry.checked ? .on : .off) {
+                    // Let this menu finish closing; the Dock won't open its own over it.
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) {
+                        MacDock.press(entry, forAppAt: appPath)
+                    }
+                }
+            } else {
+                item = menu.addItem(withTitle: entry.title, action: nil, keyEquivalent: "")
+                let sub = NSMenu()
+                sub.autoenablesItems = false
+                addDockEntries(entry.children, to: sub, appPath: appPath)
+                item.submenu = sub
+            }
+            item.isEnabled = entry.enabled
+        }
     }
 
     private func showGapContextMenu(for cell: DockGapCell, event: NSEvent) {
