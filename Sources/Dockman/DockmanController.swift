@@ -173,6 +173,7 @@ final class DockmanController: ObservableObject {
     func setMagnificationScale(_ id: UUID, _ scale: Double) { mutate(id) { $0.appearance.magnificationScale = scale } }
     func setPadding(_ id: UUID, _ points: Double) { mutate(id) { $0.appearance.padding = points } }
     func setEdgeGap(_ id: UUID, _ points: Double) { mutate(id) { $0.appearance.edgeGap = points } }
+    func setAlongOffset(_ id: UUID, _ points: Double) { mutate(id) { $0.appearance.alongOffset = points } }
 
     // Item management (Settings "Items" editor + dock context menus).
     func moveItems(_ id: UUID, from: IndexSet, to: Int) { mutate(id) { $0.items.move(fromOffsets: from, toOffset: to) } }

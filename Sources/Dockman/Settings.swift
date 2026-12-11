@@ -150,6 +150,21 @@ struct DockSettingsView: View {
                     }
                     .help("Distance between the bar and the edge of the screen (0 = flush)")
 
+                    VStack(alignment: .leading) {
+                        let vertical = dock.appearance.edge.isVertical
+                        LabeledContent(vertical ? "Position (up / down)" : "Position (left / right)",
+                                       value: dock.appearance.alongOffset == 0 ? "Centered"
+                                              : "\(Int(dock.appearance.alongOffset)) px")
+                        HStack {
+                            Slider(value: Binding(
+                                get: { dock.appearance.alongOffset },
+                                set: { controller.setAlongOffset(dockID, $0) }), in: -1200...1200, step: 4)
+                            Button("Center") { controller.setAlongOffset(dockID, 0) }
+                                .disabled(dock.appearance.alongOffset == 0)
+                        }
+                    }
+                    .help("Slide the bar along its screen edge; it never leaves its display")
+
                     HStack {
                         Text("Tint")
                         Spacer()

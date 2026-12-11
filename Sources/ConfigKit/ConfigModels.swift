@@ -72,6 +72,9 @@ public struct Appearance: Codable, Equatable, Sendable {
     public var padding: Double
     /// Gap between the bar and its screen edge, in points (0 = flush).
     public var edgeGap: Double
+    /// Shift along the screen edge from centered, in points: right for a
+    /// bottom/top Dock, up for a left/right one (0 = centered).
+    public var alongOffset: Double
 
     public static let defaultPadding: Double = 10
     public static let defaultEdgeGap: Double = 16
@@ -81,7 +84,7 @@ public struct Appearance: Codable, Equatable, Sendable {
                 tintHex: String? = nil, magnification: Bool = false,
                 magnificationScale: Double = Appearance.defaultMagnificationScale,
                 padding: Double = Appearance.defaultPadding,
-                edgeGap: Double = Appearance.defaultEdgeGap) {
+                edgeGap: Double = Appearance.defaultEdgeGap, alongOffset: Double = 0) {
         self.edge = edge
         self.iconSize = iconSize
         self.style = style
@@ -90,10 +93,11 @@ public struct Appearance: Codable, Equatable, Sendable {
         self.magnificationScale = magnificationScale
         self.padding = padding
         self.edgeGap = edgeGap
+        self.alongOffset = alongOffset
     }
 
     private enum CodingKeys: String, CodingKey {
-        case edge, iconSize, style, tintHex, magnification, magnificationScale, padding, edgeGap
+        case edge, iconSize, style, tintHex, magnification, magnificationScale, padding, edgeGap, alongOffset
     }
 
     // Tolerant decode so configs written before newer fields existed keep the rest.
@@ -108,6 +112,7 @@ public struct Appearance: Codable, Equatable, Sendable {
             ?? Appearance.defaultMagnificationScale
         padding = try c.decodeIfPresent(Double.self, forKey: .padding) ?? Appearance.defaultPadding
         edgeGap = try c.decodeIfPresent(Double.self, forKey: .edgeGap) ?? Appearance.defaultEdgeGap
+        alongOffset = try c.decodeIfPresent(Double.self, forKey: .alongOffset) ?? 0
     }
 }
 

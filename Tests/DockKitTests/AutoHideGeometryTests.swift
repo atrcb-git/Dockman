@@ -78,3 +78,28 @@ final class AutoHideGeometryTests: XCTestCase {
                        screen.maxX - gap, accuracy: 0.01)
     }
 }
+
+final class AlongOffsetTests: XCTestCase {
+    private let screen = NSRect(x: 0, y: 0, width: 1000, height: 800)
+
+    func testBottomDockShiftsRightAndClampsInsideDisplay() {
+        var a = Appearance(edge: .bottom)
+        a.alongOffset = 100
+        let f = DockController.frame(for: a, size: NSSize(width: 300, height: 70), screenFrame: screen)
+        XCTAssertEqual(f.midX, 600)
+        a.alongOffset = 5000
+        XCTAssertEqual(DockController.frame(for: a, size: NSSize(width: 300, height: 70), screenFrame: screen).maxX, 1000)
+    }
+
+    func testLeftDockShiftsUp() {
+        var a = Appearance(edge: .left)
+        a.alongOffset = -50
+        let f = DockController.frame(for: a, size: NSSize(width: 70, height: 300), screenFrame: screen)
+        XCTAssertEqual(f.midY, 350)
+    }
+
+    func testOlderConfigDecodesCentered() throws {
+        let a = try JSONDecoder().decode(Appearance.self, from: Data(#"{"edge":"bottom"}"#.utf8))
+        XCTAssertEqual(a.alongOffset, 0)
+    }
+}

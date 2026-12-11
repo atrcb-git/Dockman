@@ -60,25 +60,40 @@ final class DockNameLabel {
     }
 }
 
-/// Draws the capsule + tail. The tail points back toward the screen edge
+/// The capsule + tail. The capsule is a layer with Apple's continuous
+/// ("squircle") corners, the tail a shape layer that flares out of it, and
+/// the text a label on top. The tail points back toward the screen edge
 /// (down for a bottom Dock, left for a left Dock, …).
 private final class BubbleView: NSView {
-    static let tailLength: CGFloat = 6
-    static let tailWidth: CGFloat = 16
-    private static let font = NSFont.systemFont(ofSize: 13)
-    private static let fill = NSColor(white: 0.35, alpha: 1)     // solid, like the Dock's
-    private static let textColor = NSColor(white: 0.95, alpha: 1)
+    static let tailLength: CGFloat = 7
+    private static let font = NSFont.systemFont(ofSize: 13.5)
+    private static let fill = NSColor(white: 0.35, alpha: 1).cgColor      // matches the Dock's bubble
 
-    private var text = ""
+    private let body = CALayer()
+    private let tail = CAShapeLayer()
+    private let label = NSTextField(labelWithString: "")
     private var edge: Appearance.Edge = .bottom
     /// Tail position along the bubble's length axis, in view coordinates.
-    var tailCenter: CGFloat = 0 { didSet { needsDisplay = true } }
+    var tailCenter: CGFloat = 0 { didSet { needsLayout = true } }
 
-    private var textSize: NSSize {
-        (text as NSString).size(withAttributes: [.font: Self.font])
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        body.backgroundColor = Self.fill
+        body.cornerCurve = .continuous
+        tail.fillColor = Self.fill
+        layer?.addSublayer(body)
+        layer?.addSublayer(tail)
+        label.font = Self.font
+        label.textColor = NSColor(white: 0.93, alpha: 1)
+        label.alignment = .center
+        addSubview(label)
     }
+    required init?(coder: NSCoder) { fatalError() }
+
     private var bodySize: NSSize {
-        NSSize(width: ceil(textSize.width) + 22, height: ceil(textSize.height) + 8)
+        let t = label.intrinsicContentSize
+        return NSSize(width: ceil(t.width) + 28, height: ceil(t.height) + 8)
     }
 
     override var fittingSize: NSSize {
@@ -88,57 +103,59 @@ private final class BubbleView: NSView {
     }
 
     func configure(text: String, edge: Appearance.Edge) {
-        guard text != self.text || edge != self.edge else { return }
-        self.text = text
+        label.stringValue = text
         self.edge = edge
-        needsDisplay = true
+        needsLayout = true
     }
 
-    /// The capsule's rect: the view minus the tail strip on the icon side.
-    private var body: NSRect {
+    override func layout() {
+        super.layout()
         let t = Self.tailLength
-        switch edge {
-        case .bottom: return NSRect(x: 0, y: t, width: bounds.width, height: bounds.height - t)
-        case .top:    return NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - t)
-        case .left:   return NSRect(x: t, y: 0, width: bounds.width - t, height: bounds.height)
-        case .right:  return NSRect(x: 0, y: 0, width: bounds.width - t, height: bounds.height)
+        let b: NSRect = switch edge {
+        case .bottom: NSRect(x: 0, y: t, width: bounds.width, height: bounds.height - t)
+        case .top:    NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - t)
+        case .left:   NSRect(x: t, y: 0, width: bounds.width - t, height: bounds.height)
+        case .right:  NSRect(x: 0, y: 0, width: bounds.width - t, height: bounds.height)
         }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        body.frame = b
+        body.cornerRadius = b.height * 0.36      // rounded rect with continuous corners, like the Dock's
+        tail.frame = bounds
+        tail.path = tailPath(body: b)
+        CATransaction.commit()
+        // A few points of slack: NSTextField truncates at its exact intrinsic width.
+        let size = label.intrinsicContentSize
+        let w = ceil(size.width) + 4
+        label.frame = NSRect(x: b.midX - w / 2, y: b.midY - size.height / 2, width: w, height: size.height)
     }
 
-    override func draw(_ dirtyRect: NSRect) {
-        let b = body
-        let path = NSBezierPath(roundedRect: b, xRadius: b.height * 0.4, yRadius: b.height * 0.4)
-        let half = Self.tailWidth / 2
+    /// Tail in a local frame (x across it, y from the tip toward the body),
+    /// mapped onto the edge it points at: a soft flare where it leaves the
+    /// body, straight tapering sides, and a blunt rounded tip.
+    private func tailPath(body b: NSRect) -> CGPath {
         let t = Self.tailLength
-        // Keep the tail clear of the rounded corners.
         let span = edge.isVertical ? bounds.height : bounds.width
-        let along = min(max(tailCenter, half + b.height * 0.4), span - half - b.height * 0.4)
-        // Tail drawn in a local frame (x across the tail, y from the tip toward
-        // the body), then mapped onto the edge it points at.
-        let map: (CGFloat, CGFloat) -> NSPoint = { [edge, bounds] x, y in
+        let margin = b.height * 0.36 + 12
+        let along = min(max(tailCenter, margin), span - margin)
+        let map: (CGFloat, CGFloat) -> CGPoint = { [edge, bounds] x, y in
             switch edge {
-            case .bottom: return NSPoint(x: along + x, y: y)
-            case .top:    return NSPoint(x: along + x, y: bounds.height - y)
-            case .left:   return NSPoint(x: y, y: along + x)
-            case .right:  return NSPoint(x: bounds.width - y, y: along + x)
+            case .bottom: return CGPoint(x: along + x, y: y)
+            case .top:    return CGPoint(x: along + x, y: bounds.height - y)
+            case .left:   return CGPoint(x: y, y: along + x)
+            case .right:  return CGPoint(x: bounds.width - y, y: along + x)
             }
         }
-        let tail = NSBezierPath()
-        // Flares out of the body with concave curves and ends in a softly
-        // rounded tip; the base sinks 2pt into the body so the fills overlap.
-        tail.move(to: map(-half, t + 2))
-        tail.line(to: map(-half, t))
-        tail.curve(to: map(-1.6, 1.2), controlPoint1: map(-half * 0.45, t), controlPoint2: map(-3, 2.6))
-        tail.curve(to: map(1.6, 1.2), controlPoint1: map(-0.6, -0.1), controlPoint2: map(0.6, -0.1))
-        tail.curve(to: map(half, t), controlPoint1: map(3, 2.6), controlPoint2: map(half * 0.45, t))
-        tail.line(to: map(half, t + 2))
-        tail.close()
-        Self.fill.setFill()
-        path.fill()
-        tail.fill()       // separate opaque fills: no winding seam where they meet
-
-        let size = textSize
-        let origin = NSPoint(x: b.midX - size.width / 2, y: b.midY - size.height / 2)
-        (text as NSString).draw(at: origin, withAttributes: [.font: Self.font, .foregroundColor: Self.textColor])
+        let p = CGMutablePath()
+        p.move(to: map(-12, t + 2))
+        p.addLine(to: map(-12, t))
+        p.addQuadCurve(to: map(-7.5, t - 1.5), control: map(-9, t))
+        p.addLine(to: map(-1.3, 0.8))
+        p.addQuadCurve(to: map(1.3, 0.8), control: map(0, -0.3))
+        p.addLine(to: map(7.5, t - 1.5))
+        p.addQuadCurve(to: map(12, t), control: map(9, t))
+        p.addLine(to: map(12, t + 2))
+        p.closeSubpath()
+        return p
     }
 }

@@ -5,13 +5,11 @@ import ConfigKit
 /// and raises context-menu/drag callbacks. Used for app/file/folder/action items
 /// and for synthetic running-apps-zone entries.
 ///
-/// Geometry: along the bar the cell is `iconSize` long (more while magnified);
-/// across it, `iconSize + dotZone`, with the dot zone on the screen-edge side so
-/// the running dot sits between the icon and the edge the Dock is attached to,
-/// as in the macOS Dock.
+/// Geometry: the cell is the icon's square (longer along the bar while
+/// magnified). The running dot sits outside it, `dotGap` past the icon on the
+/// screen-edge side, inside the bar's margin, as in the macOS Dock, so it
+/// costs no extra bar thickness.
 public final class DockItemCell: NSView {
-    /// Extra room on the screen-edge side of the icon for the running-indicator dot.
-    public static let dotZone: CGFloat = 10
     /// Launch-bounce height as a fraction of the icon size.
     public static let bounceHeightRatio: CGFloat = 0.5
 
@@ -48,14 +46,18 @@ public final class DockItemCell: NSView {
     private var scale: CGFloat = 1
 
     private var vertical: Bool { edge.isVertical }
-    private var cross: CGFloat { iconSize + Self.dotZone }
+    /// Distance from the icon's screen-edge side to the dot's center.
+    public let dotGap: CGFloat
+    private var cross: CGFloat { iconSize }
 
-    public init(item: DockItem, modelIndex: Int?, iconSize: CGFloat, edge: Appearance.Edge = .bottom) {
+    public init(item: DockItem, modelIndex: Int?, iconSize: CGFloat, edge: Appearance.Edge = .bottom,
+                dotGap: CGFloat = 5) {
         self.item = item
         self.modelIndex = modelIndex
         self.iconSize = iconSize
         self.edge = edge
-        let cross = iconSize + Self.dotZone
+        self.dotGap = dotGap
+        let cross = iconSize
         let vertical = edge.isVertical
         super.init(frame: NSRect(x: 0, y: 0, width: vertical ? cross : iconSize, height: vertical ? iconSize : cross))
         wantsLayer = true
@@ -172,22 +174,22 @@ public final class DockItemCell: NSView {
     /// the cell's length along the bar (the icon is centered along it).
     private func layoutContents(iconLength size: CGFloat, cellLength: CGFloat) {
         let along = (cellLength - size) / 2
-        let dz = Self.dotZone
+        let d = dotGap + 2.5                     // dot center past the icon's edge side
         let icon: NSRect
         let dotFrame: NSRect
         switch edge {
         case .bottom:   // edge below: dot under the icon, icon grows up
-            icon = NSRect(x: along, y: dz, width: size, height: size)
-            dotFrame = NSRect(x: cellLength / 2 - 2.5, y: 1, width: 5, height: 5)
+            icon = NSRect(x: along, y: 0, width: size, height: size)
+            dotFrame = NSRect(x: cellLength / 2 - 2.5, y: -d, width: 5, height: 5)
         case .top:      // edge above: dot over the icon, icon grows down
-            icon = NSRect(x: along, y: cross - dz - size, width: size, height: size)
-            dotFrame = NSRect(x: cellLength / 2 - 2.5, y: cross - 6, width: 5, height: 5)
+            icon = NSRect(x: along, y: cross - size, width: size, height: size)
+            dotFrame = NSRect(x: cellLength / 2 - 2.5, y: cross + dotGap - 2.5, width: 5, height: 5)
         case .left:     // edge left: dot left of the icon, icon grows right
-            icon = NSRect(x: dz, y: along, width: size, height: size)
-            dotFrame = NSRect(x: 1, y: cellLength / 2 - 2.5, width: 5, height: 5)
+            icon = NSRect(x: 0, y: along, width: size, height: size)
+            dotFrame = NSRect(x: -d, y: cellLength / 2 - 2.5, width: 5, height: 5)
         case .right:    // edge right: dot right of the icon, icon grows left
-            icon = NSRect(x: cross - dz - size, y: along, width: size, height: size)
-            dotFrame = NSRect(x: cross - 6, y: cellLength / 2 - 2.5, width: 5, height: 5)
+            icon = NSRect(x: cross - size, y: along, width: size, height: size)
+            dotFrame = NSRect(x: cross + dotGap - 2.5, y: cellLength / 2 - 2.5, width: 5, height: 5)
         }
         iconView.frame = icon
         dot.frame = dotFrame

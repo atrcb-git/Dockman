@@ -142,6 +142,7 @@ public final class DockContentView: NSView {
         case .liquidGlass:
             if #available(macOS 26.0, *) {
                 let glass = NSGlassEffectView()
+                glass.style = .regular            // the Dock's own glass
                 glass.cornerRadius = radius
                 glass.tintColor = tint
                 glass.contentView = NSView()           // decorative slab; icons sit on top
@@ -351,6 +352,10 @@ public final class DockContentView: NSView {
     /// rounded corners.
     private var lengthPad: CGFloat { padding + 2 }
 
+    /// The running dot sits in the middle of the bar's edge-side margin
+    /// (never closer than 3pt to the icon).
+    private var dotGap: CGFloat { max(padding / 2, 3) }
+
     public func fittingSize() -> NSSize {
         stack.layoutSubtreeIfNeeded()
         let inner = stack.fittingSize
@@ -517,13 +522,14 @@ public final class DockContentView: NSView {
 
     private func makeCell(item: DockItem, modelIndex: Int?, running: Set<String>) -> DockItemCell {
         if let i = cellPool.firstIndex(where: { $0.item == item && $0.modelIndex == modelIndex
-                                                && $0.iconSize == iconSize && $0.edge == edge }) {
+                                                && $0.iconSize == iconSize && $0.edge == edge
+                                                && $0.dotGap == dotGap }) {
             let cell = cellPool.remove(at: i)
             cell.magnificationEnabled = magnify
             if let path = item.path { cell.isRunning = running.contains(path) }
             return cell
         }
-        let cell = DockItemCell(item: item, modelIndex: modelIndex, iconSize: iconSize, edge: edge)
+        let cell = DockItemCell(item: item, modelIndex: modelIndex, iconSize: iconSize, edge: edge, dotGap: dotGap)
         cell.magnificationEnabled = magnify
         if let path = item.path { cell.isRunning = running.contains(path) }
         cell.onActivate = { [weak self, weak cell] in

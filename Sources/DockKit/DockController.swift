@@ -106,7 +106,9 @@ public final class DockController {
                            edge: model.appearance.edge, magnify: model.appearance.magnification,
                            magnifyScale: CGFloat(model.appearance.magnificationScale),
                            padding: CGFloat(model.appearance.padding))
-            panel.hasShadow = model.appearance.style != .minimal
+            // Liquid Glass draws its own soft rim; a window shadow around it reads as
+            // a hard dark outline, which the macOS Dock doesn't have.
+            panel.hasShadow = model.appearance.style == .classic || model.appearance.style == .solid
             let size = view.fittingSize()
             let revealedFrame = Self.frame(for: model.appearance, size: size, screenFrame: screen.frame)
             // Auto-hide never moves the window (on stacked displays "below the screen"
@@ -362,16 +364,17 @@ public final class DockController {
 
     static func frame(for appearance: Appearance, size: NSSize, screenFrame f: NSRect) -> NSRect {
         let margin = CGFloat(appearance.edgeGap)
+        let shift = CGFloat(appearance.alongOffset)
         // Never let the Dock exceed its own display, or it would spill onto an
         // adjacent one (one desktop's dock must never appear on another).
         let w = min(size.width, f.width)
         let h = min(size.height, f.height)
         var rect: NSRect
         switch appearance.edge {
-        case .bottom: rect = NSRect(x: f.midX - w / 2, y: f.minY + margin, width: w, height: h)
-        case .top:    rect = NSRect(x: f.midX - w / 2, y: f.maxY - margin - h, width: w, height: h)
-        case .left:   rect = NSRect(x: f.minX + margin, y: f.midY - h / 2, width: w, height: h)
-        case .right:  rect = NSRect(x: f.maxX - margin - w, y: f.midY - h / 2, width: w, height: h)
+        case .bottom: rect = NSRect(x: f.midX - w / 2 + shift, y: f.minY + margin, width: w, height: h)
+        case .top:    rect = NSRect(x: f.midX - w / 2 + shift, y: f.maxY - margin - h, width: w, height: h)
+        case .left:   rect = NSRect(x: f.minX + margin, y: f.midY - h / 2 + shift, width: w, height: h)
+        case .right:  rect = NSRect(x: f.maxX - margin - w, y: f.midY - h / 2 + shift, width: w, height: h)
         }
         // Clamp fully inside the display bounds as a final safety net.
         rect.origin.x = min(max(rect.origin.x, f.minX), f.maxX - w)
