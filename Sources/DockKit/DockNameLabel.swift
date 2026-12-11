@@ -1,15 +1,15 @@
 import AppKit
 import ConfigKit
 
-/// The app-name bubble the macOS Dock shows next to the hovered icon. It lives
-/// in its own small click-through window so it can sit outside the Dock's
-/// window bounds, beyond even a fully magnified icon.
+/// The app-name bubble the macOS Dock shows next to the hovered icon: a solid
+/// gray capsule with light text and a small tail pointing at the icon. It lives
+/// in its own click-through window so it can sit outside the Dock's window
+/// bounds, beyond even a fully magnified icon.
 final class DockNameLabel {
     private let panel: NSPanel
-    private let text = NSTextField(labelWithString: "")
-    private let background = NSVisualEffectView()
-    /// Space between the icon's inward edge and the bubble.
-    static let gap: CGFloat = 8
+    private let bubble = BubbleView()
+    /// Space between the icon's inward edge and the tip of the tail.
+    static let gap: CGFloat = 4
 
     init() {
         panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel],
@@ -19,39 +19,26 @@ final class DockNameLabel {
         panel.ignoresMouseEvents = true
         panel.isOpaque = false
         panel.backgroundColor = .clear
-        panel.hasShadow = true
+        panel.hasShadow = false
         panel.level = NSWindow.Level(rawValue: Int(CGWindowLevelForKey(.dockWindow)) + 1)
         panel.collectionBehavior = [.transient, .ignoresCycle, .fullScreenAuxiliary]
         panel.animationBehavior = .none
-
-        background.material = .toolTip
-        background.state = .active
-        background.wantsLayer = true
-        background.layer?.cornerRadius = 7
-        background.layer?.masksToBounds = true
-        panel.contentView = background
-
-        text.font = .systemFont(ofSize: 13)
-        text.textColor = .labelColor
-        text.alignment = .center
-        background.addSubview(text)
+        panel.contentView = bubble
     }
+
+    deinit { panel.orderOut(nil) }
 
     /// Show `name` beside `iconRect` (screen coordinates), on the side away
     /// from the screen `edge`, kept within `screenFrame`.
     func show(_ name: String, beside iconRect: NSRect, edge: Appearance.Edge, screenFrame: NSRect) {
-        if text.stringValue != name {
-            text.stringValue = name
-        }
-        text.sizeToFit()
-        let size = NSSize(width: ceil(text.frame.width) + 20, height: ceil(text.frame.height) + 8)
-        text.frame = NSRect(x: 10, y: 4, width: size.width - 20, height: size.height - 8)
-        let frame = Self.frame(size: size, beside: iconRect, edge: edge, screenFrame: screenFrame)
+        bubble.configure(text: name, edge: edge)
+        let frame = Self.frame(size: bubble.fittingSize, beside: iconRect, edge: edge, screenFrame: screenFrame)
+        // Keep the tail on the icon even when clamping slid the bubble sideways.
+        let iconCenter = edge.isVertical ? iconRect.midY - frame.minY : iconRect.midX - frame.minX
+        bubble.tailCenter = iconCenter
         panel.setFrame(frame, display: true)
         if !panel.isVisible { panel.orderFrontRegardless() }
     }
-
-    deinit { panel.orderOut(nil) }
 
     func hide() {
         if panel.isVisible { panel.orderOut(nil) }
@@ -70,5 +57,88 @@ final class DockNameLabel {
         origin.x = min(max(origin.x, s.minX), s.maxX - size.width)
         origin.y = min(max(origin.y, s.minY), s.maxY - size.height)
         return NSRect(origin: origin, size: size)
+    }
+}
+
+/// Draws the capsule + tail. The tail points back toward the screen edge
+/// (down for a bottom Dock, left for a left Dock, …).
+private final class BubbleView: NSView {
+    static let tailLength: CGFloat = 6
+    static let tailWidth: CGFloat = 12
+    private static let font = NSFont.systemFont(ofSize: 13)
+    private static let fill = NSColor(white: 0.35, alpha: 0.96)
+    private static let textColor = NSColor(white: 0.95, alpha: 1)
+
+    private var text = ""
+    private var edge: Appearance.Edge = .bottom
+    /// Tail position along the bubble's length axis, in view coordinates.
+    var tailCenter: CGFloat = 0 { didSet { needsDisplay = true } }
+
+    private var textSize: NSSize {
+        (text as NSString).size(withAttributes: [.font: Self.font])
+    }
+    private var bodySize: NSSize {
+        NSSize(width: ceil(textSize.width) + 22, height: ceil(textSize.height) + 8)
+    }
+
+    override var fittingSize: NSSize {
+        let b = bodySize
+        return edge.isVertical ? NSSize(width: b.width + Self.tailLength, height: b.height)
+                               : NSSize(width: b.width, height: b.height + Self.tailLength)
+    }
+
+    func configure(text: String, edge: Appearance.Edge) {
+        guard text != self.text || edge != self.edge else { return }
+        self.text = text
+        self.edge = edge
+        needsDisplay = true
+    }
+
+    /// The capsule's rect: the view minus the tail strip on the icon side.
+    private var body: NSRect {
+        let t = Self.tailLength
+        switch edge {
+        case .bottom: return NSRect(x: 0, y: t, width: bounds.width, height: bounds.height - t)
+        case .top:    return NSRect(x: 0, y: 0, width: bounds.width, height: bounds.height - t)
+        case .left:   return NSRect(x: t, y: 0, width: bounds.width - t, height: bounds.height)
+        case .right:  return NSRect(x: 0, y: 0, width: bounds.width - t, height: bounds.height)
+        }
+    }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let b = body
+        let path = NSBezierPath(roundedRect: b, xRadius: b.height * 0.4, yRadius: b.height * 0.4)
+        let half = Self.tailWidth / 2
+        let tail = NSBezierPath()
+        // Keep the tail clear of the rounded corners.
+        let along = edge.isVertical
+            ? min(max(tailCenter, half + 4), bounds.height - half - 4)
+            : min(max(tailCenter, half + 4), bounds.width - half - 4)
+        switch edge {
+        case .bottom:
+            tail.move(to: NSPoint(x: along - half, y: b.minY + 1))
+            tail.line(to: NSPoint(x: along, y: 0))
+            tail.line(to: NSPoint(x: along + half, y: b.minY + 1))
+        case .top:
+            tail.move(to: NSPoint(x: along - half, y: b.maxY - 1))
+            tail.line(to: NSPoint(x: along, y: bounds.height))
+            tail.line(to: NSPoint(x: along + half, y: b.maxY - 1))
+        case .left:
+            tail.move(to: NSPoint(x: b.minX + 1, y: along - half))
+            tail.line(to: NSPoint(x: 0, y: along))
+            tail.line(to: NSPoint(x: b.minX + 1, y: along + half))
+        case .right:
+            tail.move(to: NSPoint(x: b.maxX - 1, y: along - half))
+            tail.line(to: NSPoint(x: bounds.width, y: along))
+            tail.line(to: NSPoint(x: b.maxX - 1, y: along + half))
+        }
+        tail.close()
+        path.append(tail)
+        Self.fill.setFill()
+        path.fill()
+
+        let size = textSize
+        let origin = NSPoint(x: b.midX - size.width / 2, y: b.midY - size.height / 2)
+        (text as NSString).draw(at: origin, withAttributes: [.font: Self.font, .foregroundColor: Self.textColor])
     }
 }

@@ -35,7 +35,7 @@ public final class DockItemCell: NSView {
         didSet { if !magnificationEnabled { setMagnification(1) } }
     }
 
-    private let iconView = NSImageView()
+    private let iconView = IconLayerView()
     /// Name shown in the hover bubble (and to VoiceOver).
     public private(set) var displayName: String?
     private let dot = NSView()
@@ -69,8 +69,7 @@ public final class DockItemCell: NSView {
         }
         lengthConstraint.isActive = true
 
-        iconView.image = Self.image(for: item, size: iconSize)
-        iconView.imageScaling = .scaleProportionallyUpOrDown
+        iconView.image = Self.sharpImage(for: item, iconSize: iconSize)
         iconView.wantsLayer = true
         iconView.layerUsesCoreImageFilters = true      // for the pressed-state darkening
         addSubview(iconView)
@@ -245,6 +244,27 @@ public final class DockItemCell: NSView {
 
     public func stopBouncing() { finishBouncing() }
 
+    /// The icon rasterized once at the pixel size its largest magnified,
+    /// Retina appearance needs, so the GPU only ever scales it *down*
+    /// (smoothly, via mipmaps) instead of stretching a small bitmap.
+    static func sharpImage(for item: DockItem, iconSize: CGFloat) -> CGImage? {
+        let image = image(for: item, size: iconSize)
+        let side = min(1024, ceil(iconSize * 2.5 * 2))      // up to 2.5× zoom at 2× backing
+        var rect = NSRect(x: 0, y: 0, width: side, height: side)
+        let ctx = NSGraphicsContext(cgContext: CGContext(data: nil, width: Int(side), height: Int(side),
+                                                         bitsPerComponent: 8, bytesPerRow: 0,
+                                                         space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!,
+                                    flipped: false)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = ctx
+        ctx.imageInterpolation = .high
+        // Drawing (not cgImage(forProposedRect:)) picks the best representation for this size.
+        image.draw(in: rect, from: .zero, operation: .copy, fraction: 1)
+        NSGraphicsContext.restoreGraphicsState()
+        return ctx.cgContext.makeImage() ?? image.cgImage(forProposedRect: &rect, context: nil, hints: nil)
+    }
+
     static func image(for item: DockItem, size: CGFloat) -> NSImage {
         let image: NSImage
         switch item {
@@ -261,5 +281,25 @@ public final class DockItemCell: NSView {
         }
         image.size = NSSize(width: size, height: size)
         return image
+    }
+}
+
+/// Shows a pre-rendered icon bitmap as layer contents, scaled by Core
+/// Animation with trilinear filtering so it stays crisp while magnifying.
+final class IconLayerView: NSView {
+    var image: CGImage? { didSet { needsDisplay = true } }
+    override var wantsUpdateLayer: Bool { true }
+    override func updateLayer() {
+        guard let layer else { return }
+        layer.contents = image
+        layer.contentsGravity = .resizeAspect
+        layer.minificationFilter = .trilinear
+        layer.magnificationFilter = .linear
+    }
+    /// Used by bitmap snapshots (the drag image), which don't read layer contents.
+    override func draw(_ dirtyRect: NSRect) {
+        guard let image, let ctx = NSGraphicsContext.current?.cgContext else { return }
+        ctx.interpolationQuality = .high
+        ctx.draw(image, in: bounds)
     }
 }
