@@ -193,7 +193,7 @@ final class DockmanController: ObservableObject {
         mutate(id) {
             // At most one running-apps zone per dock — a second would render every
             // running app twice.
-            if item == .runningAppsZone, $0.items.contains(.runningAppsZone) { return }
+            if item == .runningAppsZone || item == .trash, $0.items.contains(item) { return }
             $0.items.append(item)
         }
     }

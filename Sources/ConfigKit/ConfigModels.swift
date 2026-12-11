@@ -146,6 +146,8 @@ public enum DockItem: Codable, Equatable, Sendable {
     case separator
     case action(DockAction)
     case runningAppsZone
+    /// The user's Trash, as at the end of the macOS Dock.
+    case trash
 
     public var appPath: String? {
         if case let .app(path, _) = self { return path }

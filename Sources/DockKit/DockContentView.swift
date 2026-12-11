@@ -321,7 +321,7 @@ public final class DockContentView: NSView {
 
         for (index, item) in items.enumerated() {
             switch item {
-            case .app, .file, .folder, .action:
+            case .app, .file, .folder, .action, .trash:
                 next.append(makeCell(item: item, modelIndex: index, running: runningPaths))
                 consume(cellLen)
             case .separator:
@@ -617,6 +617,8 @@ public final class DockContentView: NSView {
             showFolderPopover(path: path, style: style, from: cell)
         case .action(let action):
             onRunAction?(action)
+        case .trash:
+            Trash.open()
         default:
             bounceIfLaunching(item, cell: cell)
             onActivateItem?(item)
@@ -651,6 +653,19 @@ public final class DockContentView: NSView {
         let menu = NSMenu()
         menu.autoenablesItems = false
         let item = cell.item
+        if item == .trash {
+            menu.add("Open") { Trash.open() }
+            menu.add("Empty Trash") { Trash.emptyAfterConfirming() }.isEnabled = Trash.isFull
+            if let index = cell.modelIndex {
+                menu.addItem(.separator())
+                menu.add("Remove from Dock") { [weak self] in
+                    guard let self else { return }
+                    onItemsChanged?(DockItemOps.removeAt(items, index))
+                }
+            }
+            NSMenu.popUpContextMenu(menu, with: event, for: cell)
+            return
+        }
         let app: NSRunningApplication? = if case .app(let path, _) = item { AppControl.running(path) } else { nil }
 
         if app != nil, case .app(let path, _) = item, let entries = MacDock.appMenu(forAppAt: path), !entries.isEmpty {
@@ -797,6 +812,21 @@ public final class DockContentView: NSView {
         let drop = convert(sender.draggingLocation, from: nil)
         let target = insertionIndex(at: vertical ? drop.y : drop.x)
 
+        // Onto the Trash: a Dockman item leaves its dock, files go to the Trash.
+        if isOverTrash(drop) {
+            if let s = pb.string(forType: Self.internalType), let from = Int(s) {
+                let source = Self.dragSource ?? self
+                if source.items.indices.contains(from), source.items[from] != .trash {
+                    source.onItemsChanged?(DockItemOps.removeAt(source.items, from))
+                }
+                return true
+            }
+            if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
+                NSWorkspace.shared.recycle(urls)
+                return true
+            }
+        }
+
         if let s = pb.string(forType: Self.internalType), let from = Int(s) {
             if let source = Self.dragSource, source !== self, source.items.indices.contains(from) {
                 // From another Dockman dock: move it here.
@@ -813,6 +843,13 @@ public final class DockContentView: NSView {
             return true
         }
         return false
+    }
+
+    private func isOverTrash(_ point: NSPoint) -> Bool {
+        stack.arrangedSubviews.contains { view in
+            guard let cell = view as? DockItemCell, cell.item == .trash else { return false }
+            return cell.convert(cell.bounds, to: self).contains(point)
+        }
     }
 
     /// Add files dropped at a screen point (an item dragged out of the macOS Dock).

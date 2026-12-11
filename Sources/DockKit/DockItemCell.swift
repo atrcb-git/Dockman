@@ -44,6 +44,8 @@ public final class DockItemCell: NSView {
     private var bounceStart: CFTimeInterval?
     private var lengthConstraint: NSLayoutConstraint!
     private var scale: CGFloat = 1
+    private var trashTimer: Timer?
+    deinit { trashTimer?.invalidate() }
 
     private var vertical: Bool { edge.isVertical }
     /// Distance from the icon's screen-edge side to the dot's center.
@@ -74,6 +76,15 @@ public final class DockItemCell: NSView {
         lengthConstraint.isActive = true
 
         iconView.source = Self.image(for: item, size: iconSize)
+        if item == .trash {
+            // Follow the Trash filling and emptying, as the Dock's icon does.
+            var wasFull = Trash.isFull
+            trashTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+                guard let self, Trash.isFull != wasFull else { return }
+                wasFull.toggle()
+                iconView.source = Self.image(for: item, size: iconSize)
+            }
+        }
         iconView.wantsLayer = true
         iconView.layerUsesCoreImageFilters = true      // for the pressed-state darkening
         addSubview(iconView)
@@ -258,6 +269,8 @@ public final class DockItemCell: NSView {
             image = NSWorkspace.shared.icon(forFile: path)
         case .folder(let path, _, _):
             image = NSWorkspace.shared.icon(forFile: path)
+        case .trash:
+            image = Trash.icon()
         case .action(let action):
             image = NSImage(systemSymbolName: action.symbol ?? "bolt.circle.fill",
                             accessibilityDescription: action.label)

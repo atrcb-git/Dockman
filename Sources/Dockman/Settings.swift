@@ -198,6 +198,8 @@ struct DockSettingsView: View {
                             Divider()
                             Button("Running Apps") { controller.appendItem(dockID, .runningAppsZone) }
                                 .disabled(dock.items.contains(.runningAppsZone))
+                            Button("Trash") { controller.appendItem(dockID, .trash) }
+                                .disabled(dock.items.contains(.trash))
                         } label: {
                             Label("Add Item", systemImage: "plus")
                         }
@@ -334,6 +336,8 @@ private struct ItemRow: View {
             Image(systemName: action.symbol ?? "bolt.circle.fill")
         case .runningAppsZone:
             Image(systemName: "circle.dashed").foregroundStyle(.secondary)
+        case .trash:
+            Image(systemName: "trash")
         }
     }
 
@@ -351,6 +355,8 @@ private struct ItemRow: View {
             return action.label ?? action.value
         case .runningAppsZone:
             return "Running Apps"
+        case .trash:
+            return "Trash"
         }
     }
 }

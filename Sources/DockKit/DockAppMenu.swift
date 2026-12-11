@@ -116,3 +116,35 @@ enum LoginItems {
         }
     }
 }
+
+/// The user's Trash, done the way the macOS Dock does it.
+enum Trash {
+    /// The Dock keeps this up to date; ~/.Trash itself can't be listed without Full Disk Access.
+    static var isFull: Bool { UserDefaults(suiteName: "com.apple.dock")?.bool(forKey: "trash-full") ?? false }
+
+    /// The Dock's own trash can.
+    static func icon() -> NSImage {
+        let name = isFull ? "trashfull" : "trashempty"
+        return NSImage(contentsOfFile: "/System/Library/CoreServices/Dock.app/Contents/Resources/\(name).png")
+            ?? NSImage(named: isFull ? NSImage.trashFullName : NSImage.trashEmptyName)!
+    }
+
+    static func open() {
+        NSWorkspace.shared.open(URL(fileURLWithPath: NSHomeDirectory() + "/.Trash"))
+    }
+
+    /// Finder's own warning, then Finder empties it.
+    static func emptyAfterConfirming() {
+        let alert = NSAlert()
+        alert.messageText = "Are you sure you want to permanently erase the items in the Trash?"
+        alert.informativeText = "You can't undo this action."
+        alert.addButton(withTitle: "Empty Trash")
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate(ignoringOtherApps: true)
+        guard alert.runModal() == .alertFirstButtonReturn else { return }
+        let task = Process()
+        task.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
+        task.arguments = ["-e", "tell application \"Finder\" to empty trash"]
+        try? task.run()
+    }
+}
