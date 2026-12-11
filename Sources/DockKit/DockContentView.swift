@@ -48,6 +48,9 @@ public final class DockContentView: NSView {
     private var gapPool: [DockGapCell] = []
     private var zoneDivider: (view: NSView, vertical: Bool, iconSize: CGFloat)?
     private var hasBuiltOnce = false
+    /// App-name bubble for the hovered icon, and the last cursor point that drove it.
+    private lazy var nameLabel = DockNameLabel()
+    private var hoverPoint: NSPoint?
     private static let bounceTimeout: TimeInterval = 10
     /// Bar-region pins for `contentHolder`, rebuilt when edge/headroom change.
     private var holderConstraints: [NSLayoutConstraint] = []
@@ -340,6 +343,7 @@ public final class DockContentView: NSView {
         }
         // Rebuilt cells start at rest; re-apply the current magnification.
         if magnify, magnifyLevel > 0 { applyMagnification() }
+        if hoverPoint != nil { layoutSubtreeIfNeeded(); updateNameLabel() }
     }
 
     /// Margin at the bar's two ends (along its length). Slightly larger than the
@@ -370,10 +374,8 @@ public final class DockContentView: NSView {
     public override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let magnifyTracking { removeTrackingArea(magnifyTracking) }
-        magnifyTracking = nil
-        guard magnify else { return }
-        // .activeAlways + .mouseMoved so the non-activating Dock panel still gets
-        // moves while another app is key.
+        // Always tracked (name bubble); .activeAlways + .mouseMoved so the
+        // non-activating Dock panel still gets moves while another app is key.
         let area = NSTrackingArea(rect: bounds,
                                   options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited, .inVisibleRect],
                                   owner: self, userInfo: nil)
@@ -382,8 +384,10 @@ public final class DockContentView: NSView {
     }
 
     public override func mouseMoved(with event: NSEvent) {
-        guard magnify else { return }
         let p = convert(event.locationInWindow, from: nil)
+        hoverPoint = p
+        updateNameLabel()
+        guard magnify else { return }
         if isInMagnifyZone(p) {
             lastCursor = p
             setMagnifyTarget(1)
@@ -394,8 +398,25 @@ public final class DockContentView: NSView {
     }
 
     public override func mouseExited(with event: NSEvent) {
+        hoverPoint = nil
+        nameLabel.hide()
         guard magnify else { return }
         setMagnifyTarget(0)
+    }
+
+    /// Show the hovered icon's name beside it, or hide the bubble.
+    private func updateNameLabel() {
+        guard let p = hoverPoint, let window, let screen = window.screen,
+              let cell = stack.arrangedSubviews.lazy.compactMap({ $0 as? DockItemCell }).first(where: {
+                  let r = $0.convert($0.bounds, to: self).union(self.convert($0.iconRectInWindow, from: nil))
+                  return r.contains(p)
+              }),
+              let name = cell.displayName, !name.isEmpty else {
+            nameLabel.hide()
+            return
+        }
+        nameLabel.show(name, beside: window.convertToScreen(cell.iconRectInWindow),
+                       edge: edge, screenFrame: screen.frame)
     }
 
     /// The bar itself plus the space the magnified icons occupy above it.
@@ -471,6 +492,10 @@ public final class DockContentView: NSView {
         }
         // Symmetric growth moves the leading edge by −total/2; we want −extraBefore.
         stackAlongConstraint?.constant = layout.totalExtra / 2 - layout.extraBefore
+        if hoverPoint != nil {      // keep the bubble riding on the growing icon
+            layoutSubtreeIfNeeded()
+            updateNameLabel()
+        }
     }
 
     /// Start the launch bounce for an app that isn't running yet.
@@ -586,6 +611,7 @@ public final class DockContentView: NSView {
     // MARK: Context menu
 
     private func showContextMenu(for cell: DockItemCell, event: NSEvent) {
+        nameLabel.hide()
         let menu = NSMenu()
         let isZone = cell.modelIndex == nil
 
@@ -659,6 +685,7 @@ public final class DockContentView: NSView {
     /// Shared drag entry for icons and gap cells — both ride the same
     /// internal-pasteboard reorder flow.
     private func beginReorderDrag(view: NSView, modelIndex: Int, event: NSEvent) {
+        nameLabel.hide()
         let pbItem = NSPasteboardItem()
         pbItem.setString(String(modelIndex), forType: Self.internalType)
         let dragItem = NSDraggingItem(pasteboardWriter: pbItem)

@@ -36,6 +36,8 @@ public final class DockItemCell: NSView {
     }
 
     private let iconView = NSImageView()
+    /// Name shown in the hover bubble (and to VoiceOver).
+    public private(set) var displayName: String?
     private let dot = NSView()
     private var downPoint: NSPoint = .zero
     private var dragging = false
@@ -80,8 +82,9 @@ public final class DockItemCell: NSView {
         addSubview(dot)
         layoutContents(iconLength: iconSize, cellLength: iconSize)
 
-        toolTip = item.label ?? (item.path.map { ($0 as NSString).lastPathComponent.replacingOccurrences(of: ".app", with: "") })
-        setAccessibilityLabel(toolTip)
+        // The Dock shows this in its name bubble; no delayed system tooltip.
+        displayName = item.label ?? (item.path.map { ($0 as NSString).lastPathComponent.replacingOccurrences(of: ".app", with: "") })
+        setAccessibilityLabel(displayName)
     }
     required init?(coder: NSCoder) { fatalError() }
 
@@ -154,6 +157,9 @@ public final class DockItemCell: NSView {
     /// Grow the icon to `iconSize * scale` and lengthen the cell by the same
     /// amount, so the stack pushes neighbours apart. The icon grows inward,
     /// away from the screen edge. Driven per frame by `DockContentView`.
+    /// The icon's current rect (magnification included) in window coordinates.
+    public var iconRectInWindow: NSRect { iconView.convert(iconView.bounds, to: nil) }
+
     public func setMagnification(_ newScale: CGFloat) {
         let s = max(1, newScale)
         guard s != scale || lengthConstraint.constant != iconSize * s else { return }
