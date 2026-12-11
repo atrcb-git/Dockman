@@ -48,6 +48,8 @@ public final class DockItemCell: NSView {
     private var vertical: Bool { edge.isVertical }
     /// Distance from the icon's screen-edge side to the dot's center.
     public let dotGap: CGFloat
+    /// Running-dot diameter, matched to the macOS Dock.
+    static let dotSize: CGFloat = 4
     private var cross: CGFloat { iconSize }
 
     public init(item: DockItem, modelIndex: Int?, iconSize: CGFloat, edge: Appearance.Edge = .bottom,
@@ -78,7 +80,7 @@ public final class DockItemCell: NSView {
 
         dot.wantsLayer = true
         dot.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.7).cgColor
-        dot.layer?.cornerRadius = 2.5
+        dot.layer?.cornerRadius = Self.dotSize / 2
         dot.isHidden = true
         addSubview(dot)
         layoutContents(iconLength: iconSize, cellLength: iconSize)
@@ -174,22 +176,23 @@ public final class DockItemCell: NSView {
     /// the cell's length along the bar (the icon is centered along it).
     private func layoutContents(iconLength size: CGFloat, cellLength: CGFloat) {
         let along = (cellLength - size) / 2
-        let d = dotGap + 2.5                     // dot center past the icon's edge side
+        let r = Self.dotSize / 2
+        let d = dotGap + r                       // dot origin past the icon's edge side
         let icon: NSRect
         let dotFrame: NSRect
         switch edge {
         case .bottom:   // edge below: dot under the icon, icon grows up
             icon = NSRect(x: along, y: 0, width: size, height: size)
-            dotFrame = NSRect(x: cellLength / 2 - 2.5, y: -d, width: 5, height: 5)
+            dotFrame = NSRect(x: cellLength / 2 - r, y: -d, width: 2 * r, height: 2 * r)
         case .top:      // edge above: dot over the icon, icon grows down
             icon = NSRect(x: along, y: cross - size, width: size, height: size)
-            dotFrame = NSRect(x: cellLength / 2 - 2.5, y: cross + dotGap - 2.5, width: 5, height: 5)
+            dotFrame = NSRect(x: cellLength / 2 - r, y: cross + dotGap - r, width: 2 * r, height: 2 * r)
         case .left:     // edge left: dot left of the icon, icon grows right
             icon = NSRect(x: 0, y: along, width: size, height: size)
-            dotFrame = NSRect(x: -d, y: cellLength / 2 - 2.5, width: 5, height: 5)
+            dotFrame = NSRect(x: -d, y: cellLength / 2 - r, width: 2 * r, height: 2 * r)
         case .right:    // edge right: dot right of the icon, icon grows left
             icon = NSRect(x: cross - size, y: along, width: size, height: size)
-            dotFrame = NSRect(x: cross + dotGap - 2.5, y: cellLength / 2 - 2.5, width: 5, height: 5)
+            dotFrame = NSRect(x: cross + dotGap - r, y: cellLength / 2 - r, width: 2 * r, height: 2 * r)
         }
         iconView.frame = icon
         dot.frame = dotFrame

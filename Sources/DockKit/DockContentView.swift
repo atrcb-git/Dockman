@@ -132,7 +132,7 @@ public final class DockContentView: NSView {
         styleWrapper?.removeFromSuperview()
 
         let tint = tintHex.flatMap { NSColor(hex: $0) }
-        let radius: CGFloat = 18
+        let radius = slabRadius
         // Background-only slab. The icons live in `contentHolder`, a sibling
         // *above* this wrapper, so the wrapper's rounded-corner clipping never
         // touches a magnified icon that has grown past the bar.
@@ -145,7 +145,15 @@ public final class DockContentView: NSView {
                 glass.style = .regular            // the Dock's own glass
                 glass.cornerRadius = radius
                 glass.tintColor = tint
-                glass.contentView = NSView()           // decorative slab; icons sit on top
+                // Decorative slab; icons sit on top. Its thin bright rim is the
+                // edge highlight the Dock's glass has.
+                let rim = NSView()
+                rim.wantsLayer = true
+                rim.layer?.borderWidth = 1
+                rim.layer?.borderColor = NSColor.white.withAlphaComponent(0.22).cgColor
+                rim.layer?.cornerRadius = radius
+                rim.layer?.cornerCurve = .continuous
+                glass.contentView = rim
                 wrapper = glass
             } else {
                 wrapper = makeVisualEffect(radius: radius)
@@ -225,8 +233,24 @@ public final class DockContentView: NSView {
     /// Cross-axis room above the bar: enough for the peak magnified icon and
     /// for the launch bounce, whichever is taller.
     private var headroom: CGFloat {
-        max(Magnifier.headroom(iconSize: iconSize, enabled: magnify, maxScale: magnifyScale),
-            iconSize * DockItemCell.bounceHeightRatio)
+        // Whole points, so the bar lands on the pixel grid at its exact thickness.
+        ceil(max(Magnifier.headroom(iconSize: iconSize, enabled: magnify, maxScale: magnifyScale),
+                 iconSize * DockItemCell.bounceHeightRatio))
+    }
+
+    /// Bar corner radius: ~30% of the bar's thickness, matched side by side
+    /// against the macOS Dock (45pt icons in a 57pt bar → ~17pt corners).
+    private var slabRadius: CGFloat { ((iconSize + padding * 2) * 0.3).rounded() }
+
+    /// Re-apply the radius when only icon size or margin changed.
+    private func updateSlabRadius() {
+        let r = slabRadius
+        if #available(macOS 26.0, *), let glass = styleWrapper as? NSGlassEffectView {
+            glass.cornerRadius = r
+            glass.contentView?.layer?.cornerRadius = r
+        } else {
+            styleWrapper?.layer?.cornerRadius = r
+        }
     }
 
     private func makeVisualEffect(radius: CGFloat) -> NSVisualEffectView {
@@ -265,6 +289,7 @@ public final class DockContentView: NSView {
         slabLead?.constant = -lengthPad
         slabTrail?.constant = lengthPad
         slabMin?.constant = iconSize + lengthPad * 2
+        updateSlabRadius()
         if !magnify { stopMagnifying() }
         updateTrackingAreas()   // install/tear down the cursor-move area as magnify toggles
 
@@ -352,9 +377,9 @@ public final class DockContentView: NSView {
     /// rounded corners.
     private var lengthPad: CGFloat { padding + 2 }
 
-    /// The running dot sits in the middle of the bar's edge-side margin
-    /// (never closer than 3pt to the icon).
-    private var dotGap: CGFloat { max(padding / 2, 3) }
+    /// The running dot's center sits 3.5pt in from the bar's screen-side edge,
+    /// as in the macOS Dock (but never closer than 2.5pt to the icon).
+    private var dotGap: CGFloat { max(padding - 3.5, 2.5) }
 
     public func fittingSize() -> NSSize {
         stack.layoutSubtreeIfNeeded()

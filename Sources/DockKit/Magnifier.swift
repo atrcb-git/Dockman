@@ -76,7 +76,7 @@ public enum Magnifier {
     public static func spreadReserve(iconSize: CGFloat, enabled: Bool,
                                      maxScale: CGFloat = Magnifier.maxScale) -> CGFloat {
         guard enabled, maxScale > 1 else { return 0 }
-        return iconSize * (maxScale - 1) * 3
+        return ceil(iconSize * (maxScale - 1) * 3)
     }
 
     /// Extra cross-axis room a magnified bar needs beyond `iconSize` so the
