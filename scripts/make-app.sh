@@ -54,6 +54,8 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>LSMinimumSystemVersion</key>  <string>14.0</string>
   <!-- Faceless agent: no system-Dock icon, no app menu. -->
   <key>LSUIElement</key>             <true/>
+  <key>NSAppleEventsUsageDescription</key>
+  <string>Dockman uses System Events to show and change "Open at Login" for apps in its docks.</string>
   <key>NSHighResolutionCapable</key> <true/>
   <key>CFBundleURLTypes</key>
   <array>

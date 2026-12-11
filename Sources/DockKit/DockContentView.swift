@@ -644,30 +644,77 @@ public final class DockContentView: NSView {
 
     // MARK: Context menu
 
+    /// The macOS Dock's menu: the app's windows, Options, then window and
+    /// app commands; Dockman's own layout commands sit in Options.
     private func showContextMenu(for cell: DockItemCell, event: NSEvent) {
         nameLabel.hide()
         let menu = NSMenu()
-        let isZone = cell.modelIndex == nil
+        menu.autoenablesItems = false
+        let item = cell.item
+        let app: NSRunningApplication? = if case .app(let path, _) = item { AppControl.running(path) } else { nil }
 
-        switch cell.item {
-        case .action:
-            menu.addItem(withTitle: "Run", action: #selector(ctxOpen(_:)), keyEquivalent: "").representedObject = cell
-        default:
-            menu.addItem(withTitle: "Open", action: #selector(ctxOpen(_:)), keyEquivalent: "").representedObject = cell
+        if let app {
+            let windows = AppControl.windows(of: app)
+            for w in windows {
+                menu.add(w.title, state: w.isMain ? .on : .off) { AppControl.raise(w.element, of: app) }
+            }
+            if !windows.isEmpty { menu.addItem(.separator()) }
         }
-        if cell.item.path != nil {
-            menu.addItem(withTitle: "Reveal in Finder", action: #selector(ctxReveal(_:)), keyEquivalent: "").representedObject = cell
-        }
-        menu.addItem(.separator())
-        if isZone {
-            menu.addItem(withTitle: "Keep in Dock", action: #selector(ctxKeep(_:)), keyEquivalent: "").representedObject = cell
-        } else {
-            menu.addItem(withTitle: "Add Separator After", action: #selector(ctxAddSeparator(_:)), keyEquivalent: "").representedObject = cell
-            menu.addItem(withTitle: "Add Spacer After", action: #selector(ctxAddSpacer(_:)), keyEquivalent: "").representedObject = cell
+
+        if case .action = item {
+            menu.add("Run") { [weak self] in self?.activate(item: item, from: cell) }
             menu.addItem(.separator())
-            menu.addItem(withTitle: "Remove from Dock", action: #selector(ctxRemove(_:)), keyEquivalent: "").representedObject = cell
         }
-        for item in menu.items { item.target = self }
+
+        // Options
+        let options = NSMenu()
+        options.autoenablesItems = false
+        if let index = cell.modelIndex {
+            options.add("Keep in Dock", state: .on) { [weak self] in
+                guard let self else { return }
+                onItemsChanged?(DockItemOps.removeAt(items, index))
+            }
+        } else {
+            options.add("Keep in Dock") { [weak self] in
+                guard let self else { return }
+                onItemsChanged?(DockItemOps.insert(items, [item], at: items.count))
+            }
+        }
+        if case .app(let path, _) = item {
+            let on = LoginItems.contains(path)
+            options.add("Open at Login", state: on ? .on : .off) { LoginItems.set(path, !on) }
+        }
+        if let path = item.path {
+            options.add("Show in Finder") { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) }
+        }
+        if let index = cell.modelIndex {
+            options.addItem(.separator())
+            options.add("Add Separator After") { [weak self] in
+                guard let self else { return }
+                onItemsChanged?(DockItemOps.insert(items, [.separator], at: index + 1))
+            }
+            options.add("Add Spacer After") { [weak self] in
+                guard let self else { return }
+                onItemsChanged?(DockItemOps.insert(items, [.spacer(points: 24)], at: index + 1))
+            }
+        }
+        menu.addItem(withTitle: "Options", action: nil, keyEquivalent: "").submenu = options
+        menu.addItem(.separator())
+
+        if let app {
+            menu.add("Show All Windows") { AppControl.showAllWindows(of: app) }
+            if app.isHidden { menu.add("Show") { app.unhide() } } else { menu.add("Hide") { app.hide() } }
+            menu.add("Hide Others") { AppControl.hideOthers(than: app) }
+            menu.add("Quit") { app.terminate() }
+            // Hold Option, as in the Dock.
+            let force = menu.add("Force Quit") { app.forceTerminate() }
+            force.keyEquivalentModifierMask = .option
+            force.isAlternate = true
+        } else if case .action = item {
+            menu.items.last.map { if $0.isSeparatorItem { menu.removeItem($0) } }
+        } else {
+            menu.add("Open") { [weak self] in self?.activate(item: item, from: cell) }
+        }
         NSMenu.popUpContextMenu(menu, with: event, for: cell)
     }
 
@@ -680,30 +727,6 @@ public final class DockContentView: NSView {
         NSMenu.popUpContextMenu(menu, with: event, for: cell)
     }
 
-    @objc private func ctxOpen(_ sender: NSMenuItem) {
-        guard let cell = sender.representedObject as? DockItemCell else { return }
-        activate(item: cell.item, from: cell)
-    }
-    @objc private func ctxReveal(_ sender: NSMenuItem) {
-        guard let cell = sender.representedObject as? DockItemCell, let path = cell.item.path else { return }
-        NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-    }
-    @objc private func ctxRemove(_ sender: NSMenuItem) {
-        guard let cell = sender.representedObject as? DockItemCell, let index = cell.modelIndex else { return }
-        onItemsChanged?(DockItemOps.removeAt(items, index))
-    }
-    @objc private func ctxKeep(_ sender: NSMenuItem) {
-        guard let cell = sender.representedObject as? DockItemCell else { return }
-        onItemsChanged?(DockItemOps.insert(items, [cell.item], at: items.count))
-    }
-    @objc private func ctxAddSeparator(_ sender: NSMenuItem) {
-        guard let cell = sender.representedObject as? DockItemCell, let index = cell.modelIndex else { return }
-        onItemsChanged?(DockItemOps.insert(items, [.separator], at: index + 1))
-    }
-    @objc private func ctxAddSpacer(_ sender: NSMenuItem) {
-        guard let cell = sender.representedObject as? DockItemCell, let index = cell.modelIndex else { return }
-        onItemsChanged?(DockItemOps.insert(items, [.spacer(points: 24)], at: index + 1))
-    }
     @objc private func ctxRemoveGap(_ sender: NSMenuItem) {
         guard let cell = sender.representedObject as? DockGapCell else { return }
         onItemsChanged?(DockItemOps.removeAt(items, cell.modelIndex))
