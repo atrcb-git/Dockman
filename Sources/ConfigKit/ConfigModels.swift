@@ -247,20 +247,34 @@ public struct GlobalSettings: Codable, Equatable, Sendable {
     public var hideSystemDock: Bool
     /// The system Dock's `autohide` value before we hid it, so we can restore exactly.
     public var priorDockAutohide: Bool?
+    /// When true, every Dock takes its look from `universalDesign` instead of its
+    /// own appearance. Each Dock keeps its own edge and along-edge position, and
+    /// its own appearance is left untouched so turning this off restores it.
+    public var useUniversalDesign: Bool
+    /// The shared look applied to all Docks while `useUniversalDesign` is on.
+    /// nil until first turned on; then seeded from an existing Dock.
+    public var universalDesign: Appearance?
 
-    public init(launchAtLogin: Bool = false, hideSystemDock: Bool = false, priorDockAutohide: Bool? = nil) {
+    public init(launchAtLogin: Bool = false, hideSystemDock: Bool = false, priorDockAutohide: Bool? = nil,
+                useUniversalDesign: Bool = false, universalDesign: Appearance? = nil) {
         self.launchAtLogin = launchAtLogin
         self.hideSystemDock = hideSystemDock
         self.priorDockAutohide = priorDockAutohide
+        self.useUniversalDesign = useUniversalDesign
+        self.universalDesign = universalDesign
     }
 
-    private enum CodingKeys: String, CodingKey { case launchAtLogin, hideSystemDock, priorDockAutohide }
+    private enum CodingKeys: String, CodingKey {
+        case launchAtLogin, hideSystemDock, priorDockAutohide, useUniversalDesign, universalDesign
+    }
 
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         launchAtLogin = try c.decodeIfPresent(Bool.self, forKey: .launchAtLogin) ?? false
         hideSystemDock = try c.decodeIfPresent(Bool.self, forKey: .hideSystemDock) ?? false
         priorDockAutohide = try c.decodeIfPresent(Bool.self, forKey: .priorDockAutohide)
+        useUniversalDesign = try c.decodeIfPresent(Bool.self, forKey: .useUniversalDesign) ?? false
+        universalDesign = try c.decodeIfPresent(Appearance.self, forKey: .universalDesign)
     }
 }
 
@@ -281,4 +295,34 @@ public struct Config: Codable, Equatable, Sendable {
     }
 
     public static let empty = Config()
+}
+
+// MARK: - Universal design
+
+extension Appearance {
+    /// This appearance with its look (style, tint, icon size, magnification,
+    /// margin, edge gap) taken from `design`, keeping this Dock's own placement
+    /// (screen edge and along-edge offset).
+    public func applyingDesign(_ design: Appearance) -> Appearance {
+        var result = design
+        result.edge = edge
+        result.alongOffset = alongOffset
+        return result
+    }
+}
+
+extension Config {
+    /// The appearance a Dock actually renders with: its own, or the universal
+    /// design when that is turned on.
+    public func effectiveAppearance(of dock: DockModel) -> Appearance {
+        guard global.useUniversalDesign, let design = global.universalDesign else { return dock.appearance }
+        return dock.appearance.applyingDesign(design)
+    }
+
+    /// `dock` with `effectiveAppearance(of:)` applied, for rendering.
+    public func effectiveDock(_ dock: DockModel) -> DockModel {
+        var result = dock
+        result.appearance = effectiveAppearance(of: dock)
+        return result
+    }
 }
