@@ -47,6 +47,9 @@ public final class DockContentView: NSView {
     /// app launching elsewhere doesn't reload every icon (and cut a bounce short).
     private var cellPool: [DockItemCell] = []
     private var gapPool: [DockGapCell] = []
+    /// The dock a drag started in, so another dock can take its item.
+    private static weak var dragSource: DockContentView?
+    private var dragIndex: Int?
     private var zoneDivider: (view: NSView, vertical: Bool, iconSize: CGFloat)?
     private var hasBuiltOnce = false
     /// App-name bubble for the hovered icon, and the last cursor point that drove it.
@@ -719,6 +722,12 @@ public final class DockContentView: NSView {
         nameLabel.hide()
         let pbItem = NSPasteboardItem()
         pbItem.setString(String(modelIndex), forType: Self.internalType)
+        // The file lets the macOS Dock take the item.
+        if let path = items[modelIndex].path {
+            pbItem.setString(URL(fileURLWithPath: path).absoluteString, forType: .fileURL)
+        }
+        Self.dragSource = self
+        dragIndex = modelIndex
         let dragItem = NSDraggingItem(pasteboardWriter: pbItem)
         let snapshot = view.bitmapImageRepForCachingDisplay(in: view.bounds)
         if let snapshot { view.cacheDisplay(in: view.bounds, to: snapshot) }
@@ -740,15 +749,33 @@ public final class DockContentView: NSView {
         let target = insertionIndex(at: vertical ? drop.y : drop.x)
 
         if let s = pb.string(forType: Self.internalType), let from = Int(s) {
-            onItemsChanged?(DockItemOps.reorder(items, from: from, to: target))
+            if let source = Self.dragSource, source !== self, source.items.indices.contains(from) {
+                // From another Dockman dock: move it here.
+                let item = source.items[from]
+                onItemsChanged?(DockItemOps.insert(items, [item], at: target))
+                source.onItemsChanged?(DockItemOps.removeAt(source.items, from))
+            } else {
+                onItemsChanged?(DockItemOps.reorder(items, from: from, to: target))
+            }
             return true
         }
         if let urls = pb.readObjects(forClasses: [NSURL.self]) as? [URL], !urls.isEmpty {
-            let newItems = urls.map { DockItemOps.item(forDroppedPath: $0.path) }
-            onItemsChanged?(DockItemOps.insert(items, newItems, at: target))
+            insert(urls, atIndex: target)
             return true
         }
         return false
+    }
+
+    /// Add files dropped at a screen point (an item dragged out of the macOS Dock).
+    public func insertDropped(_ urls: [URL], atScreenPoint p: NSPoint) {
+        guard let window else { return }
+        let local = convert(window.convertPoint(fromScreen: p), from: nil)
+        insert(urls, atIndex: insertionIndex(at: vertical ? local.y : local.x))
+    }
+
+    private func insert(_ urls: [URL], atIndex target: Int) {
+        let newItems = urls.map { DockItemOps.item(forDroppedPath: $0.path) }
+        onItemsChanged?(DockItemOps.insert(items, newItems, at: target))
     }
 
     /// Insertion index in `items` for a drop at `cursor` along the length axis.
@@ -786,6 +813,18 @@ public final class DockContentView: NSView {
 extension DockContentView: NSDraggingSource {
     public func draggingSession(_ session: NSDraggingSession,
                                 sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation {
-        .move
+        if context == .withinApplication { return .move }
+        // Outside Dockman only the macOS Dock may take it. It asks for .generic,
+        // which Finder would read as "move the file", so offer that over the Dock only.
+        // (Never an empty mask: AppKit then stops asking as the pointer moves.)
+        return MacDock.frame()?.contains(NSEvent.mouseLocation) == true ? .generic : .private
+    }
+
+    public func draggingSession(_ session: NSDraggingSession, endedAt screenPoint: NSPoint,
+                                operation: NSDragOperation) {
+        defer { Self.dragSource = nil; dragIndex = nil }
+        // Taken by the macOS Dock: a move, so drop it from this dock.
+        guard operation == .generic, let i = dragIndex, items.indices.contains(i) else { return }
+        onItemsChanged?(DockItemOps.removeAt(items, i))
     }
 }

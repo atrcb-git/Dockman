@@ -109,6 +109,7 @@ final class DockmanController: ObservableObject {
         }
         orphanedDockIDs = Set(controllers.compactMap { $0.value.isOrphaned ? $0.key : nil })
         updateMouseMonitoring()
+        _ = macDockWatcher
         onStateChanged?()
     }
 
@@ -130,6 +131,16 @@ final class DockmanController: ObservableObject {
             mouseMonitors.removeAll()
         }
     }
+
+    /// Items dragged out of the macOS Dock land in the Dockman dock under the pointer.
+    private lazy var macDockWatcher: MacDockDragWatcher = {
+        let w = MacDockDragWatcher()
+        w.onDrop = { [weak self] url, point in
+            guard let self else { return }
+            for controller in self.controllers.values where controller.acceptMacDockDrop(url, at: point) { break }
+        }
+        return w
+    }()
 
     private func dispatchMouseMove() {
         let location = NSEvent.mouseLocation

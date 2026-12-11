@@ -293,6 +293,16 @@ public final class DockController {
         return topology.displays.first(where: { $0.displayIdentifier == displayUUID })?.currentSpace
     }
 
+    /// Take an item dragged out of the macOS Dock if it was released over
+    /// one of this dock's windows.
+    public func acceptMacDockDrop(_ url: URL, at screenPoint: NSPoint) -> Bool {
+        guard model.enabled,
+              let uuid = windows.first(where: { $0.value.isVisible && $0.value.frame.contains(screenPoint) })?.key,
+              let view = views[uuid] else { return false }
+        view.insertDropped([url], atScreenPoint: screenPoint)
+        return true
+    }
+
     // MARK: - Actions
 
     private func wireView(_ view: DockContentView, uuid: String) {
