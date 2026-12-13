@@ -357,11 +357,14 @@ public final class DockController {
     // MARK: - Geometry helpers
 
     private func resolveTargetScreens(_ screens: [NSScreen]) -> [NSScreen] {
-        if model.binding.displayUUIDs.isEmpty { return screens }
-        return screens.filter { screen in
-            guard let uuid = Self.uuid(for: screen) else { return false }
-            return model.binding.displayUUIDs.contains(uuid)
-        }
+        Self.targets(screens, uuid: Self.uuid(for:), bound: model.binding.displayUUIDs)
+    }
+
+    /// The screens a dock shows on. When none of its monitors is connected (e.g. the
+    /// external display was unplugged) it shows on every screen instead of vanishing.
+    static func targets<S>(_ screens: [S], uuid: (S) -> String?, bound: [String]) -> [S] {
+        let matching = screens.filter { uuid($0).map(bound.contains) ?? false }
+        return matching.isEmpty ? screens : matching
     }
 
     public static func uuid(for screen: NSScreen) -> String? {

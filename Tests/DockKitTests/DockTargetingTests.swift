@@ -54,4 +54,11 @@ final class DockTargetingTests: XCTestCase {
         let userSpaces = DockTargeting.userSpaces(topology: topo, monitorUUID: nil)
         XCTAssertEqual(userSpaces.map(\.id), [1, 3])
     }
+
+    func testDockFallsBackToAllScreensWhenItsMonitorIsGone() {
+        let id: (String) -> String? = { $0 }
+        XCTAssertEqual(DockController.targets(["A", "B"], uuid: id, bound: []), ["A", "B"])
+        XCTAssertEqual(DockController.targets(["A", "B"], uuid: id, bound: ["B"]), ["B"])
+        XCTAssertEqual(DockController.targets(["A"], uuid: id, bound: ["X"]), ["A"])
+    }
 }
