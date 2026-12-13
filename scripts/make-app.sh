@@ -74,7 +74,7 @@ PLIST
 IDENTITY="${DOCKMAN_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null \
   | awk -F'"' '/Apple Development|Developer ID Application/ { print $2; exit }')}"
 if [ -n "$IDENTITY" ]; then
-  echo "▶ Signing as $IDENTITY…"
+  echo "▶ Signing as ${IDENTITY}…"
   codesign --force --sign "$IDENTITY" --timestamp=none "$APP"
 else
   echo "▶ Ad-hoc signing (no certificate found; Accessibility must be re-granted after each build)…"

@@ -147,4 +147,35 @@ final class ConfigKitTests: XCTestCase {
         try Data("{ not json".utf8).write(to: store.fileURL)
         XCTAssertEqual(store.load().docks.first?.name, "Good")
     }
+
+    func testUniversalDesignOverridesLookButKeepsPlacement() {
+        let own = Appearance(edge: .left, iconSize: 40, style: .solid, tintHex: "#FF0000", alongOffset: 120)
+        let dock = DockModel(name: "A", items: [], binding: .allSpaces, appearance: own)
+        let design = Appearance(edge: .bottom, iconSize: 72, style: .liquidGlass, tintHex: nil,
+                                magnification: true, padding: 4, edgeGap: 0, alongOffset: 0)
+        var config = Config(docks: [dock],
+                            global: GlobalSettings(useUniversalDesign: true, universalDesign: design))
+
+        let effective = config.effectiveAppearance(of: dock)
+        XCTAssertEqual(effective.style, .liquidGlass)
+        XCTAssertEqual(effective.iconSize, 72)
+        XCTAssertNil(effective.tintHex)
+        XCTAssertTrue(effective.magnification)
+        XCTAssertEqual(effective.padding, 4)
+        XCTAssertEqual(effective.edgeGap, 0)
+        XCTAssertEqual(effective.edge, .left, "Each dock keeps its own screen edge")
+        XCTAssertEqual(effective.alongOffset, 120, "Each dock keeps its own along-edge position")
+        XCTAssertEqual(config.effectiveDock(dock).appearance, effective)
+
+        config.global.useUniversalDesign = false
+        XCTAssertEqual(config.effectiveAppearance(of: dock), own, "Turning it off restores the dock's own look")
+    }
+
+    func testGlobalSettingsDecodeWithoutUniversalDesignFields() throws {
+        let json = Data(#"{"launchAtLogin":true,"hideSystemDock":false}"#.utf8)
+        let global = try JSONDecoder().decode(GlobalSettings.self, from: json)
+        XCTAssertFalse(global.useUniversalDesign)
+        XCTAssertNil(global.universalDesign)
+        XCTAssertTrue(global.launchAtLogin)
+    }
 }

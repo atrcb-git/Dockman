@@ -124,7 +124,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             option.target = self
             option.representedObject = dock.id
             option.tag = styleOrder.firstIndex(of: style) ?? 0
-            option.state = dock.appearance.style == style ? .on : .off
+            option.state = (controller.effectiveAppearance(dock.id) ?? dock.appearance).style == style ? .on : .off
             styleMenu.addItem(option)
         }
         styleItem.submenu = styleMenu
@@ -153,7 +153,7 @@ final class StatusItemController: NSObject, NSMenuDelegate {
             option.target = self
             option.representedObject = dock.id
             option.tag = Int(value)
-            option.state = abs(dock.appearance.iconSize - value) < 0.5 ? .on : .off
+            option.state = abs((controller.effectiveAppearance(dock.id) ?? dock.appearance).iconSize - value) < 0.5 ? .on : .off
             sizeMenu.addItem(option)
         }
         sizeItem.submenu = sizeMenu

@@ -73,8 +73,9 @@ public struct DockMenuEntry {
     public let title: String
     public let enabled: Bool
     public let checked: Bool
-    /// Indices among menu items from the top of the Dock's menu, to find it again.
-    public let path: [Int]
+    /// Titles from the top of the Dock's menu down to this entry, to find it
+    /// again when the app's window list above it has changed.
+    public let path: [String]
     public let children: [DockMenuEntry]
     public var isSeparator: Bool { title.isEmpty }
 }
@@ -83,7 +84,22 @@ extension MacDock {
     /// The app's own part of the macOS Dock's menu (its windows and the items
     /// the app adds, like Chrome's profiles), read by briefly opening that
     /// menu: apps only hand these to the Dock. Nil if the app isn't in the Dock.
-    public static func appMenu(forAppAt path: String) -> [DockMenuEntry]? {
+    /// Read once per launch of the app and kept: reading briefly shows the
+    /// Dock's menu on screen. Window entries are left out (list those live).
+    public static func appItems(of app: NSRunningApplication, at path: String, windowTitles: Set<String>) -> [DockMenuEntry] {
+        if let hit = cache[path], hit.pid == app.processIdentifier { return hit.entries }
+        guard let all = appMenu(forAppAt: path) else { return [] }
+        var groups = all.split(whereSeparator: \.isSeparator).map { $0.filter { !($0.children.isEmpty && windowTitles.contains($0.title)) } }
+        groups.removeAll(where: \.isEmpty)
+        let entries = groups.enumerated().flatMap { i, g in i == 0 ? g : [separator] + g }
+        cache[path] = (app.processIdentifier, entries)
+        return entries
+    }
+
+    private static var cache: [String: (pid: pid_t, entries: [DockMenuEntry])] = [:]
+    private static let separator = DockMenuEntry(title: "", enabled: false, checked: false, path: [], children: [])
+
+    static func appMenu(forAppAt path: String) -> [DockMenuEntry]? {
         guard let item = dockItem(forAppAt: path), let menu = openMenu(item) else { return nil }
         defer { AXUIElementPerformAction(menu, kAXCancelAction as CFString) }
         // The Dock's own part is the last group (Show All Windows … Quit) and,
@@ -92,7 +108,7 @@ extension MacDock {
         if !groups.isEmpty { groups.removeLast() }
         if let last = groups.last, last.allSatisfy({ !$0.children.isEmpty }) { groups.removeLast() }
         return groups.enumerated().flatMap { i, group in
-            i == 0 ? group : [DockMenuEntry(title: "", enabled: false, checked: false, path: [], children: [])] + group
+            i == 0 ? group : [separator] + group
         }
     }
 
@@ -101,15 +117,11 @@ extension MacDock {
     public static func press(_ entry: DockMenuEntry, forAppAt path: String) -> Bool {
         guard let item = dockItem(forAppAt: path), let menu = openMenu(item) else { return false }
         var level = menu
-        for (depth, i) in entry.path.enumerated() {
-            let items = menuItems(level)
-            guard items.indices.contains(i) else { break }
+        for (depth, title) in entry.path.enumerated() {
+            guard let found = menuItems(level).first(where: { attr($0, kAXTitleAttribute) as? String == title }) else { break }
             if depth == entry.path.count - 1 {
-                // Only if the menu still has the same item there.
-                if attr(items[i], kAXTitleAttribute) as? String == entry.title {
-                    return AXUIElementPerformAction(items[i], kAXPressAction as CFString) == .success
-                }
-            } else if let sub = submenu(items[i]) {
+                return AXUIElementPerformAction(found, kAXPressAction as CFString) == .success
+            } else if let sub = submenu(found) {
                 level = sub
             } else { break }
         }
@@ -143,13 +155,14 @@ extension MacDock {
             .filter { attr($0, kAXRoleAttribute) as? String == kAXMenuItemRole }
     }
 
-    private static func read(_ menu: AXUIElement, path: [Int]) -> [DockMenuEntry] {
-        menuItems(menu).enumerated().map { i, e in
-            DockMenuEntry(title: attr(e, kAXTitleAttribute) as? String ?? "",
-                          enabled: attr(e, kAXEnabledAttribute) as? Bool ?? true,
-                          checked: !(attr(e, "AXMenuItemMarkChar") as? String ?? "").isEmpty,
-                          path: path + [i],
-                          children: submenu(e).map { read($0, path: path + [i]) } ?? [])
+    private static func read(_ menu: AXUIElement, path: [String]) -> [DockMenuEntry] {
+        menuItems(menu).map { e in
+            let title = attr(e, kAXTitleAttribute) as? String ?? ""
+            return DockMenuEntry(title: title,
+                                 enabled: attr(e, kAXEnabledAttribute) as? Bool ?? true,
+                                 checked: !(attr(e, "AXMenuItemMarkChar") as? String ?? "").isEmpty,
+                                 path: path + [title],
+                                 children: submenu(e).map { read($0, path: path + [title]) } ?? [])
         }
     }
 }

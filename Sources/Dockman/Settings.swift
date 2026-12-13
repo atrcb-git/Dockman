@@ -47,7 +47,7 @@ struct SettingsRootView: View {
                 GeneralSettingsView(controller: controller)
             case .dock(let id):
                 if controller.config.docks.contains(where: { $0.id == id }) {
-                    DockSettingsView(controller: controller, dockID: id)
+                    DockSettingsView(controller: controller, dockID: id) { selection = .general }
                 } else {
                     ContentUnavailableViewCompat(text: "Dock removed")
                 }
@@ -62,11 +62,8 @@ struct SettingsRootView: View {
 struct DockSettingsView: View {
     @ObservedObject var controller: DockmanController
     let dockID: UUID
-
-    private let tints: [(String, String?)] = [
-        ("Default", nil), ("Blue", "#0A84FF"), ("Purple", "#BF5AF2"),
-        ("Pink", "#FF375F"), ("Orange", "#FF9F0A"), ("Green", "#30D158"), ("Gray", "#8E8E93"),
-    ]
+    /// Jumps the sidebar to General, where the universal design is edited.
+    var onShowGeneral: () -> Void = {}
 
     var body: some View {
         if let dock = controller.dock(dockID) {
@@ -96,12 +93,12 @@ struct DockSettingsView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
 
-                Section("Appearance") {
-                    Picker("Style", selection: Binding(
-                        get: { dock.appearance.style }, set: { controller.setStyle(dockID, $0) })) {
-                        ForEach([Appearance.Style.liquidGlass, .classic, .solid, .minimal], id: \.self) {
-                            Text($0.displayName).tag($0)
-                        }
+                Section {
+                    if controller.config.global.useUniversalDesign {
+                        LabeledContent("Style", value: "Universal design")
+                        Button("Edit Universal Design…") { onShowGeneral() }
+                    } else {
+                        DesignControls(appearance: dock.appearance, part: .style) { controller.updateDesign(dockID, $0) }
                     }
                     Picker("Position", selection: Binding(
                         get: { dock.appearance.edge }, set: { controller.setEdge(dockID, $0) })) {
@@ -111,44 +108,6 @@ struct DockSettingsView: View {
                         Text("Right").tag(Appearance.Edge.right)
                     }
                     .pickerStyle(.segmented)
-
-                    VStack(alignment: .leading) {
-                        LabeledContent("Icon Size", value: "\(Int(dock.appearance.iconSize)) px")
-                        Slider(value: Binding(
-                            get: { dock.appearance.iconSize },
-                            set: { controller.setIconSize(dockID, $0) }), in: 24...128, step: 4)
-                    }
-
-                    Toggle("Magnification", isOn: Binding(
-                        get: { dock.appearance.magnification },
-                        set: { controller.setMagnification(dockID, $0) }))
-
-                    if dock.appearance.magnification {
-                        VStack(alignment: .leading) {
-                            LabeledContent("Magnification Size",
-                                           value: String(format: "%.1f×", dock.appearance.magnificationScale))
-                            Slider(value: Binding(
-                                get: { dock.appearance.magnificationScale },
-                                set: { controller.setMagnificationScale(dockID, $0) }), in: 1.1...2.2, step: 0.1)
-                        }
-                        .help("How large icons grow under the cursor")
-                    }
-
-                    VStack(alignment: .leading) {
-                        LabeledContent("Margin", value: "\(Int(dock.appearance.padding)) px")
-                        Slider(value: Binding(
-                            get: { dock.appearance.padding },
-                            set: { controller.setPadding(dockID, $0) }), in: 0...32, step: 2)
-                    }
-                    .help("Space between the icons and the edge of the bar")
-
-                    VStack(alignment: .leading) {
-                        LabeledContent("Screen Edge Gap", value: "\(Int(dock.appearance.edgeGap)) px")
-                        Slider(value: Binding(
-                            get: { dock.appearance.edgeGap },
-                            set: { controller.setEdgeGap(dockID, $0) }), in: 0...64, step: 2)
-                    }
-                    .help("Distance between the bar and the edge of the screen (0 = flush)")
 
                     VStack(alignment: .leading) {
                         let vertical = dock.appearance.edge.isVertical
@@ -165,17 +124,20 @@ struct DockSettingsView: View {
                     }
                     .help("Slide the bar along its screen edge; it never leaves its display")
 
-                    HStack {
-                        Text("Tint")
-                        Spacer()
-                        ForEach(tints, id: \.0) { name, hex in
-                            Circle()
-                                .fill(hex.flatMap { Color(dockHex: $0) } ?? Color.secondary.opacity(0.25))
-                                .frame(width: 18, height: 18)
-                                .overlay(Circle().stroke(dock.appearance.tintHex == hex ? Color.primary : .clear, lineWidth: 2))
-                                .onTapGesture { controller.setTint(dockID, hex) }
-                                .help(name)
+                    if !controller.config.global.useUniversalDesign {
+                        DesignControls(appearance: dock.appearance, part: .sizing) { controller.updateDesign(dockID, $0) }
+                        Button("Use This Look for All Docks") {
+                            controller.copyDesignToUniversal(from: dockID)
+                            controller.setUseUniversalDesign(true)
                         }
+                        .help("Turns on the universal design in General, starting from this dock's look")
+                    }
+                } header: {
+                    Text("Appearance")
+                } footer: {
+                    if controller.config.global.useUniversalDesign {
+                        Text("All docks share the universal design set in General. Position stays per dock. This dock's own look comes back when the universal design is turned off.")
+                            .font(.caption).foregroundStyle(.secondary)
                     }
                 }
 
@@ -361,6 +323,87 @@ private struct ItemRow: View {
     }
 }
 
+// MARK: - Shared look controls
+
+/// The look controls (style, icon size, magnification, margin, edge gap, tint),
+/// shared by a dock's own Appearance section and the universal design in General.
+/// Split into two parts so a dock's Position controls can sit between them.
+private struct DesignControls: View {
+    enum Part { case style, sizing, all }
+
+    let appearance: Appearance
+    var part: Part = .all
+    let update: ((inout Appearance) -> Void) -> Void
+
+    private let tints: [(String, String?)] = [
+        ("Default", nil), ("Blue", "#0A84FF"), ("Purple", "#BF5AF2"),
+        ("Pink", "#FF375F"), ("Orange", "#FF9F0A"), ("Green", "#30D158"), ("Gray", "#8E8E93"),
+    ]
+
+    var body: some View {
+        if part != .sizing {
+            Picker("Style", selection: Binding(
+                get: { appearance.style }, set: { v in update { $0.style = v } })) {
+                ForEach([Appearance.Style.liquidGlass, .classic, .solid, .minimal], id: \.self) {
+                    Text($0.displayName).tag($0)
+                }
+            }
+        }
+        if part != .style {
+            VStack(alignment: .leading) {
+                LabeledContent("Icon Size", value: "\(Int(appearance.iconSize)) px")
+                Slider(value: Binding(
+                    get: { appearance.iconSize },
+                    set: { v in update { $0.iconSize = v } }), in: 24...128, step: 4)
+            }
+
+            Toggle("Magnification", isOn: Binding(
+                get: { appearance.magnification },
+                set: { v in update { $0.magnification = v } }))
+
+            if appearance.magnification {
+                VStack(alignment: .leading) {
+                    LabeledContent("Magnification Size",
+                                   value: String(format: "%.1f×", appearance.magnificationScale))
+                    Slider(value: Binding(
+                        get: { appearance.magnificationScale },
+                        set: { v in update { $0.magnificationScale = v } }), in: 1.1...2.2, step: 0.1)
+                }
+                .help("How large icons grow under the cursor")
+            }
+
+            VStack(alignment: .leading) {
+                LabeledContent("Margin", value: "\(Int(appearance.padding)) px")
+                Slider(value: Binding(
+                    get: { appearance.padding },
+                    set: { v in update { $0.padding = v } }), in: 0...32, step: 2)
+            }
+            .help("Space between the icons and the edge of the bar")
+
+            VStack(alignment: .leading) {
+                LabeledContent("Screen Edge Gap", value: "\(Int(appearance.edgeGap)) px")
+                Slider(value: Binding(
+                    get: { appearance.edgeGap },
+                    set: { v in update { $0.edgeGap = v } }), in: 0...64, step: 2)
+            }
+            .help("Distance between the bar and the edge of the screen (0 = flush)")
+
+            HStack {
+                Text("Tint")
+                Spacer()
+                ForEach(tints, id: \.0) { name, hex in
+                    Circle()
+                        .fill(hex.flatMap { Color(dockHex: $0) } ?? Color.secondary.opacity(0.25))
+                        .frame(width: 18, height: 18)
+                        .overlay(Circle().stroke(appearance.tintHex == hex ? Color.primary : .clear, lineWidth: 2))
+                        .onTapGesture { update { $0.tintHex = hex } }
+                        .help(name)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - General
 
 struct GeneralSettingsView: View {
@@ -378,6 +421,21 @@ struct GeneralSettingsView: View {
                     get: { controller.config.global.hideSystemDock },
                     set: { controller.setHideSystemDock($0) }))
                 Text("Restored automatically when turned off.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            Section {
+                Toggle("Use one design for all docks", isOn: Binding(
+                    get: { controller.config.global.useUniversalDesign },
+                    set: { controller.setUseUniversalDesign($0) }))
+                if controller.config.global.useUniversalDesign {
+                    DesignControls(appearance: controller.universalDesign) { controller.updateUniversalDesign($0) }
+                }
+            } header: {
+                Text("Universal Design")
+            } footer: {
+                Text(controller.config.global.useUniversalDesign
+                     ? "Applies to every dock, including new ones. Each dock keeps its own position. Turn off to bring back each dock's own look."
+                     : "Style, size, magnification, margin, gap and tint set here apply to every dock at once.")
                     .font(.caption).foregroundStyle(.secondary)
             }
             Section("Docks") {

@@ -646,6 +646,23 @@ public final class DockContentView: NSView {
 
     // MARK: Context menu
 
+    /// Open a menu beside the icon on the side away from the screen edge, as the
+    /// macOS Dock does, instead of at the cursor on top of the icon.
+    private func popUpBeside(_ menu: NSMenu, _ cell: NSView) {
+        menu.popUp(positioning: nil, at: Self.menuOrigin(menuSize: menu.size, iconBounds: cell.bounds, edge: edge), in: cell)
+    }
+
+    /// Top-left corner for a menu of `menuSize` next to `iconBounds` (unflipped).
+    static func menuOrigin(menuSize m: NSSize, iconBounds b: NSRect, edge: Appearance.Edge) -> NSPoint {
+        let gap: CGFloat = 10
+        switch edge {
+        case .bottom: return NSPoint(x: b.midX - m.width / 2, y: b.maxY + gap + m.height)
+        case .top:    return NSPoint(x: b.midX - m.width / 2, y: b.minY - gap)
+        case .left:   return NSPoint(x: b.maxX + gap, y: b.midY + m.height / 2)
+        case .right:  return NSPoint(x: b.minX - gap - m.width, y: b.midY + m.height / 2)
+        }
+    }
+
     /// The macOS Dock's menu: the app's windows, Options, then window and
     /// app commands; Dockman's own layout commands sit in Options.
     private func showContextMenu(for cell: DockItemCell, event: NSEvent) {
@@ -663,20 +680,25 @@ public final class DockContentView: NSView {
                     onItemsChanged?(DockItemOps.removeAt(items, index))
                 }
             }
-            NSMenu.popUpContextMenu(menu, with: event, for: cell)
+            popUpBeside(menu, cell)
             return
         }
         let app: NSRunningApplication? = if case .app(let path, _) = item { AppControl.running(path) } else { nil }
 
-        if app != nil, case .app(let path, _) = item, let entries = MacDock.appMenu(forAppAt: path), !entries.isEmpty {
-            addDockEntries(entries, to: menu, appPath: path)
-            menu.addItem(.separator())
-        } else if let app {
+        if let app {
             let windows = AppControl.windows(of: app)
             for w in windows {
                 menu.add(w.title, state: w.isMain ? .on : .off) { AppControl.raise(w.element, of: app) }
             }
             if !windows.isEmpty { menu.addItem(.separator()) }
+            // The app's own items, like Chrome's New Window and profiles.
+            if case .app(let path, _) = item {
+                let entries = MacDock.appItems(of: app, at: path, windowTitles: Set(windows.map(\.title)))
+                if !entries.isEmpty {
+                    addDockEntries(entries, to: menu, appPath: path)
+                    menu.addItem(.separator())
+                }
+            }
         }
 
         if case .action = item {
@@ -733,7 +755,7 @@ public final class DockContentView: NSView {
         } else {
             menu.add("Open") { [weak self] in self?.activate(item: item, from: cell) }
         }
-        NSMenu.popUpContextMenu(menu, with: event, for: cell)
+        popUpBeside(menu, cell)
     }
 
     /// Copy the app's entries from the macOS Dock's menu; choosing one presses it there.
@@ -765,7 +787,7 @@ public final class DockContentView: NSView {
         let remove = menu.addItem(withTitle: title, action: #selector(ctxRemoveGap(_:)), keyEquivalent: "")
         remove.representedObject = cell
         remove.target = self
-        NSMenu.popUpContextMenu(menu, with: event, for: cell)
+        popUpBeside(menu, cell)
     }
 
     @objc private func ctxRemoveGap(_ sender: NSMenuItem) {

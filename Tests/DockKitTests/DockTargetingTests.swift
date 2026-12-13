@@ -54,4 +54,19 @@ final class DockTargetingTests: XCTestCase {
         let userSpaces = DockTargeting.userSpaces(topology: topo, monitorUUID: nil)
         XCTAssertEqual(userSpaces.map(\.id), [1, 3])
     }
+
+    func testDockFallsBackToAllScreensWhenItsMonitorIsGone() {
+        let id: (String) -> String? = { $0 }
+        XCTAssertEqual(DockController.targets(["A", "B"], uuid: id, bound: []), ["A", "B"])
+        XCTAssertEqual(DockController.targets(["A", "B"], uuid: id, bound: ["B"]), ["B"])
+        XCTAssertEqual(DockController.targets(["A"], uuid: id, bound: ["X"]), ["A"])
+    }
+
+    func testContextMenuSitsBesideIconAwayFromEdge() {
+        let icon = NSRect(x: 0, y: 0, width: 40, height: 40), size = NSSize(width: 100, height: 50)
+        XCTAssertEqual(DockContentView.menuOrigin(menuSize: size, iconBounds: icon, edge: .bottom), NSPoint(x: -30, y: 100))
+        XCTAssertEqual(DockContentView.menuOrigin(menuSize: size, iconBounds: icon, edge: .top), NSPoint(x: -30, y: -10))
+        XCTAssertEqual(DockContentView.menuOrigin(menuSize: size, iconBounds: icon, edge: .left), NSPoint(x: 50, y: 45))
+        XCTAssertEqual(DockContentView.menuOrigin(menuSize: size, iconBounds: icon, edge: .right), NSPoint(x: -110, y: 45))
+    }
 }

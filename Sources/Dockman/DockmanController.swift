@@ -99,7 +99,7 @@ final class DockmanController: ObservableObject {
         let running = activity.snapshot()
         for dock in config.docks {
             let controller = controllers[dock.id] ?? makeController(for: dock)
-            controller.update(model: dock)
+            controller.update(model: config.effectiveDock(dock))
             controller.reconcile(topology: topology, running: running)
         }
         // Tear down controllers whose dock was removed.
@@ -169,6 +169,9 @@ final class DockmanController: ObservableObject {
 
     func dock(_ id: UUID) -> DockModel? { config.docks.first { $0.id == id } }
 
+    /// The look a Dock renders with (its own, or the universal design when on).
+    func effectiveAppearance(_ id: UUID) -> Appearance? { dock(id).map(config.effectiveAppearance(of:)) }
+
     /// Mutate a single Dock then persist + reconcile.
     private func mutate(_ id: UUID, _ change: (inout DockModel) -> Void) {
         guard let index = config.docks.firstIndex(where: { $0.id == id }) else { return }
@@ -183,15 +186,57 @@ final class DockmanController: ObservableObject {
     func renameDock(_ id: UUID, _ name: String) { mutate(id) { $0.name = name } }
     func setAutoHide(_ id: UUID, _ on: Bool) { mutate(id) { $0.behavior.autoHide = on } }
     func setShowOverFullscreen(_ id: UUID, _ on: Bool) { mutate(id) { $0.behavior.showOverFullscreen = on } }
-    func setIconSize(_ id: UUID, _ size: Double) { mutate(id) { $0.appearance.iconSize = size } }
+    func setIconSize(_ id: UUID, _ size: Double) { updateDesign(id) { $0.iconSize = size } }
     func setEdge(_ id: UUID, _ edge: Appearance.Edge) { mutate(id) { $0.appearance.edge = edge } }
-    func setStyle(_ id: UUID, _ style: Appearance.Style) { mutate(id) { $0.appearance.style = style } }
-    func setTint(_ id: UUID, _ hex: String?) { mutate(id) { $0.appearance.tintHex = hex } }
-    func setMagnification(_ id: UUID, _ on: Bool) { mutate(id) { $0.appearance.magnification = on } }
-    func setMagnificationScale(_ id: UUID, _ scale: Double) { mutate(id) { $0.appearance.magnificationScale = scale } }
-    func setPadding(_ id: UUID, _ points: Double) { mutate(id) { $0.appearance.padding = points } }
-    func setEdgeGap(_ id: UUID, _ points: Double) { mutate(id) { $0.appearance.edgeGap = points } }
+    func setStyle(_ id: UUID, _ style: Appearance.Style) { updateDesign(id) { $0.style = style } }
+    func setTint(_ id: UUID, _ hex: String?) { updateDesign(id) { $0.tintHex = hex } }
+    func setMagnification(_ id: UUID, _ on: Bool) { updateDesign(id) { $0.magnification = on } }
+    func setMagnificationScale(_ id: UUID, _ scale: Double) { updateDesign(id) { $0.magnificationScale = scale } }
+    func setPadding(_ id: UUID, _ points: Double) { updateDesign(id) { $0.padding = points } }
+    func setEdgeGap(_ id: UUID, _ points: Double) { updateDesign(id) { $0.edgeGap = points } }
     func setAlongOffset(_ id: UUID, _ points: Double) { mutate(id) { $0.appearance.alongOffset = points } }
+
+    /// Change a Dock's look. While the universal design is on, the change goes to
+    /// the universal design instead (so the menu-bar Style/Icon Size items affect
+    /// every Dock, matching what's on screen).
+    func updateDesign(_ id: UUID, _ change: (inout Appearance) -> Void) {
+        if config.global.useUniversalDesign {
+            updateUniversalDesign(change)
+        } else {
+            mutate(id) { change(&$0.appearance) }
+        }
+    }
+
+    // MARK: - Universal design
+
+    /// The shared look, or the look a new universal design would start from.
+    var universalDesign: Appearance {
+        config.global.universalDesign ?? config.docks.first?.appearance ?? Appearance()
+    }
+
+    /// Turn the one-design-for-all-Docks mode on or off. Each Dock's own
+    /// appearance is never overwritten, so turning it off brings those back.
+    func setUseUniversalDesign(_ on: Bool) {
+        guard config.global.useUniversalDesign != on else { return }
+        if on, config.global.universalDesign == nil {
+            config.global.universalDesign = universalDesign
+        }
+        config.global.useUniversalDesign = on
+        persistAndReconcile()
+    }
+
+    func updateUniversalDesign(_ change: (inout Appearance) -> Void) {
+        var design = universalDesign
+        change(&design)
+        config.global.universalDesign = design
+        persistAndReconcile()
+    }
+
+    /// Copy one Dock's current look into the universal design.
+    func copyDesignToUniversal(from id: UUID) {
+        guard let dock = dock(id) else { return }
+        updateUniversalDesign { $0 = dock.appearance }
+    }
 
     // Item management (Settings "Items" editor + dock context menus).
     func moveItems(_ id: UUID, from: IndexSet, to: Int) { mutate(id) { $0.items.move(fromOffsets: from, toOffset: to) } }

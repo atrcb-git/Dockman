@@ -16,6 +16,7 @@ The built-in macOS Dock is a singleton: there is exactly one, it follows the act
 
 - **Per-desktop Docks** — bind any Dock to any Space; it appears on that desktop only, even with "Displays have separate Spaces" off.
 - **Multiple Docks** — run as many as you want, each with its own items, position, and style.
+- **Universal design** — one switch in Settings ▸ General gives every Dock the same look (style, size, magnification, margin, gap, tint) while each keeps its own position; turn it off to get each Dock's own look back.
 - **Rich item kinds** — apps, files, folder stacks (with popovers), spacers, separators, custom actions, and a live **running-apps zone** that grows and shrinks as apps launch and quit.
 - **Live running indicators**, drag-and-drop reordering, drop-from-Finder, and context menus.
 - **Spatial targeting UI** — a visual monitor/desktop picker to move a Dock to any display or Space ([docs/09](docs/09-dock-targeting-ui.md)).
